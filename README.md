@@ -4,12 +4,12 @@ O Winlix executa máquinas virtuais Windows no Linux com QEMU e é voltado à op
 
 ## Instalação no Ubuntu 24.04 (x86-64)
 
-[Baixar pacote Debian](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix_0.2.2_amd64.deb) · [Baixar frontend Flatpak](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix.flatpak)
+[Baixar pacote Debian](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix_0.3.0_amd64.deb) · [Baixar frontend Flatpak](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix.flatpak)
 
 Baixe o pacote Debian e instale com o APT para resolver as dependências.
 
 ```sh
-sudo apt install ./winlix_0.2.2_amd64.deb
+sudo apt install ./winlix_0.3.0_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -56,6 +56,28 @@ Os discos, logs e arquivos de cada VM ficam em `${XDG_DATA_HOME:-~/.local/share}
 
 Para trocar arquivos nos dois sentidos, execute `winlix exchange` e abra no Windows o endereço exibido com o token da sessão. O servidor escuta no loopback do Linux e a VM o alcança pela rede de usuário do QEMU. Os arquivos ficam em `exchange/`, com limite de 256 MiB por envio. Pressione Ctrl+C para encerrar a sessão.
 
+## Tamanho da VM e ciclo de vida do disco
+
+Passe opções ao instalar ou iniciar uma VM para sobrescrever a configuração.
+
+```sh
+winlix --vm bancada install --ram-mib 6144 --cpus 4 --disk-gib 96
+winlix start bancada --ram-mib 8192 --cpus 6 --disk-gib 128
+winlix config bancada
+```
+
+RAM, vCPUs, exibição, rede e aceleração escolhidas na linha de comando valem para a execução atual. Use `--no-network` para iniciar sem rede. `--disk-gib` em `start` amplia o volume de forma persistente. O comando recusa reduzir o disco. Se o Windows continuar mostrando o tamanho antigo da partição, amplie-a pelo Gerenciamento de Disco.
+
+Desligue a VM antes de removê-la e escolha o destino do disco explicitamente:
+
+```sh
+winlix remove bancada --keep-volume
+winlix remove outra-vm --delete-volume
+winlix --vm recuperada import /caminho/do/disco-mantido/windows.qcow2
+```
+
+A primeira opção preserva o disco e mostra o caminho. A segunda apaga o disco permanentemente. Os arquivos compartilhados e transferidos ficam arquivados em `removed/`, e os apelidos são removidos. A importação faz uma cópia, preservando o arquivo de origem.
+
 ## Scania R560 e exportação
 
 O perfil usa o mesmo comando `winlix`. Para montar uma VM do Scania R560, use a pasta de compartilhamento da VM `scania-r560` e coloque nela o instalador `MSP_Installer*.exe` da Teknic.
@@ -72,7 +94,14 @@ winlix stop scania-r560
 winlix --vm scania-r560 export ~/Downloads/Winlix-Scania-R560.qcow2
 ```
 
-Para usar uma imagem exportada, crie a pasta da VM com `winlix --vm scania-r560 share` e copie a imagem para `windows.qcow2` na pasta acima de `shared`. Em seguida, use `winlix start scania-r560`. Para exibir a marca no início do boot, copie também o arquivo `boot.bmp` para a mesma pasta de `windows.qcow2`.
+Para iniciar uma imagem exportada, depois de baixá-la, importe-a com o Winlix principal:
+
+```sh
+winlix --vm scania-r560 import ~/Downloads/Winlix-Scania-R560.qcow2
+winlix start scania-r560
+```
+
+Para exibir a marca no início do boot, copie o arquivo `boot.bmp` para a mesma pasta de `windows.qcow2`. `winlix --vm scania-r560 share` mostra a pasta `shared` dentro do diretório da VM.
 
 A exportação inclui o disco convidado completo. Confira as contas, os arquivos e os termos aplicáveis antes de compartilhar a imagem.
 
@@ -80,7 +109,14 @@ A exportação inclui o disco convidado completo. Confira as contas, os arquivos
 
 ## Configuração do sistema
 
-Edite `/etc/winlix/winlix.toml` para definir RAM, vCPUs, tamanho inicial do disco virtual, exibição, rede, aceleração, dispositivos USB, ISO local e idioma padrão do catálogo. Para sobrescrever chaves por VM, crie `/etc/winlix/vms/<nome>.toml`. Por exemplo, para a VM `bancada`:
+A configuração é lida nesta ordem, com os arquivos posteriores sobrescrevendo as mesmas chaves:
+
+1. Padrões distribuídos com o Winlix.
+2. `/etc/winlix/winlix.toml`, arquivos `/etc/winlix/conf.d/*.toml` em ordem alfabética e `/etc/winlix/vms/<nome>.toml`.
+3. Os mesmos caminhos relativos em `${XDG_CONFIG_HOME:-~/.config}/winlix/`, para ajustes do operador.
+4. Opções de linha de comando.
+
+`winlix config <nome>` mostra os arquivos carregados e os valores resolvidos. Você pode definir RAM, vCPUs, tamanho inicial do disco virtual, exibição, rede, aceleração, dispositivos USB, ISO local e idioma padrão do catálogo. Por exemplo, para a VM `bancada`:
 
 ```toml
 ram_mib = 8192
@@ -92,6 +128,15 @@ auto_logon = false
 ```
 
 Sem `password_file`, o instalador pede a senha duas vezes no terminal. Se usar o arquivo, coloque nele somente a senha e restrinja a leitura ao proprietário e, se necessário, ao grupo autorizado. O usuário que chama o Winlix precisa poder lê-lo. `windows_user`, `password_file` e `auto_logon` se aplicam à instalação do Windows. O login automático, quando ativado, é feito uma vez. O novo tamanho do disco se aplica à criação de uma VM. RAM, vCPUs, exibição e dispositivos USB são lidos ao iniciar o QEMU.
+
+## Atualizações
+
+```sh
+winlix update --check
+winlix update
+```
+
+O atualizador consulta a branch `packages` do GitHub. Para instalar, ele confere o SHA-256 e os metadados do Debian e chama o APT. O APT pode pedir a senha de administração no terminal. Ao atualizar de uma versão anterior à 0.3.0, instale o novo `.deb` uma vez.
 
 ## Flatpak
 

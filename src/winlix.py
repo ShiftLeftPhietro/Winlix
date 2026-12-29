@@ -20,6 +20,7 @@ from xml.sax.saxutils import escape
 ASSETS = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "winlix"
 CONFIG = Path(os.environ.get("WINLIX_CONFIG_DIR", "/etc/winlix"))
+USER_CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlix"
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 DEFAULTS = ASSETS / "winlix.toml"
 if not DEFAULTS.is_file():
@@ -30,10 +31,17 @@ class WinlixError(Exception):
     pass
 
 
-def read_config(name):
+def config_paths(name):
+    yield DEFAULTS
+    for base in (CONFIG, USER_CONFIG):
+        yield base / "winlix.toml"
+        yield from sorted((base / "conf.d").glob("*.toml"))
+        yield base / "vms" / f"{name}.toml"
+
+
+def read_config(name, overrides=None):
     config = {}
-    paths = (DEFAULTS, CONFIG / "winlix.toml", CONFIG / "vms" / f"{name}.toml")
-    for path in paths:
+    for path in config_paths(name):
         if path.is_file():
             with path.open("rb") as stream:
                 values = tomllib.load(stream)
@@ -45,6 +53,7 @@ def read_config(name):
             if unknown:
                 raise WinlixError(f"{path}: chaves desconhecidas: {', '.join(sorted(unknown))}")
             config.update(values)
+    config.update(overrides or {})
     for key in ("ram_mib", "cpus", "disk_gib"):
         if type(config[key]) is not int or config[key] < 1:
             raise WinlixError(f"{key} deve ser um inteiro positivo.")
@@ -123,7 +132,8 @@ def manage_alias(label, vm=None, remove=False):
         name = resolve_vm(vm)
         if not (directory(name) / "windows.qcow2").is_file():
             raise WinlixError(f"{name} ainda não tem um disco instalado.")
-        if label == "default" or directory(label).exists() or (CONFIG / "vms" / f"{label}.toml").exists():
+        has_config = any((base / "vms" / f"{label}.toml").exists() for base in (CONFIG, USER_CONFIG))
+        if label == "default" or directory(label).exists() or has_config:
             raise WinlixError(f"{label} já é um nome reservado de VM.")
         if current is not None and current != name:
             raise WinlixError(f"O apelido {label} já está associado a {current}.")
@@ -143,9 +153,9 @@ def monitor_path(name):
 
 @contextlib.contextmanager
 def locked(name):
-    folder = directory(name)
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / "operation.lock").open("a") as lock:
+    locks = DATA / "locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    with (locks / f"{name}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
@@ -248,6 +258,67 @@ def export_disk(name, output):
     print(destination)
 
 
+def import_disk(name, input_path):
+    source = Path(input_path).expanduser().resolve()
+    if not source.is_file():
+        raise WinlixError(f"Disco de origem não encontrado: {source}.")
+    folder = directory(name)
+    with locked(name):
+        disk = folder / "windows.qcow2"
+        if disk.exists() or qmp(name, "query-status") is not None:
+            raise WinlixError(f"{name} já tem uma VM. Escolha outro nome.")
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder) as temporary:
+            pending = Path(temporary) / "windows.qcow2"
+            subprocess.run(["qemu-img", "convert", "-f", "qcow2", "-O", "qcow2",
+                            str(source), str(pending)], check=True)
+            os.link(pending, disk)
+    print(f"Disco importado. Inicie com winlix start {name}.")
+
+
+def remove_vm(selector, delete_volume):
+    with namespace_lock():
+        name = resolve_vm(selector)
+        folder = directory(name)
+        with locked(name):
+            if not folder.is_dir():
+                raise WinlixError(f"VM inexistente: {name}.")
+            if qmp(name, "query-status") is not None:
+                raise WinlixError(f"Desligue {name} antes de removê-la.")
+            removed = DATA / "removed"
+            removed.mkdir(exist_ok=True)
+            archive = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=removed))
+            try:
+                folder.rename(archive)
+            except OSError:
+                archive.rmdir()
+                raise
+            disk = archive / "windows.qcow2"
+            if delete_volume:
+                try:
+                    disk.unlink(missing_ok=True)
+                except OSError:
+                    archive.rename(folder)
+                    raise
+            for path in (DATA / "aliases").glob("*"):
+                if path.is_symlink() and alias_target(path) == name:
+                    path.unlink()
+    print(f"VM removida: {name}. Arquivos restantes: {archive}")
+    if not delete_volume and disk.is_file():
+        print(f"Volume mantido: {disk}")
+
+
+def resize_disk(disk, gib):
+    output = subprocess.check_output(["qemu-img", "info", "-f", "qcow2", "--output=json", str(disk)], text=True)
+    current = json.loads(output)["virtual-size"]
+    requested = gib * 1024**3
+    if requested < current:
+        raise WinlixError("O tamanho pedido é menor que o disco existente. A redução foi recusada.")
+    if requested > current:
+        subprocess.run(["qemu-img", "resize", "-f", "qcow2", str(disk), f"{gib}G"], check=True)
+        print(f"Disco virtual ampliado para {gib} GiB. A partição do Windows pode precisar ser ampliada separadamente.")
+
+
 def windows_password(config):
     filename = config["password_file"]
     if filename:
@@ -298,11 +369,9 @@ def qemu_value(path):
     return str(path).replace(",", ",,")
 
 
-def launch(name, config, iso, manual=False, locale="en-US"):
+def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False):
     folder = directory(name)
     disk = folder / "windows.qcow2"
-    if iso is None and not disk.is_file():
-        raise WinlixError(f"{name} ainda não tem disco. Use install.")
     monitor = monitor_path(name)
     with locked(name):
         if qmp(name, "query-status") is not None:
@@ -311,6 +380,8 @@ def launch(name, config, iso, manual=False, locale="en-US"):
         pid_file = folder / "qemu.pid"
         if iso is not None and disk.exists():
             raise WinlixError(f"Já existe um disco em {disk}. Use start ou outro nome de VM.")
+        if iso is None and not disk.is_file():
+            raise WinlixError(f"{name} ainda não tem disco. Use install ou import.")
         monitor.parent.mkdir(parents=True, exist_ok=True)
         monitor.unlink(missing_ok=True)
         kvm_available = os.access("/dev/kvm", os.R_OK | os.W_OK)
@@ -349,6 +420,8 @@ def launch(name, config, iso, manual=False, locale="en-US"):
             if iso is not None:
                 subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(disk),
                                 f"{config['disk_gib']}G"], check=True)
+            elif grow_disk:
+                resize_disk(disk, config["disk_gib"])
             try:
                 with log.open("wb") as output:
                     process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=output,
@@ -372,6 +445,15 @@ def launch(name, config, iso, manual=False, locale="en-US"):
                 raise
 
 
+def add_vm_options(parser):
+    parser.add_argument("--ram-mib", type=int, help="RAM em MiB para esta execução")
+    parser.add_argument("--cpus", type=int, help="quantidade de vCPUs para esta execução")
+    parser.add_argument("--disk-gib", type=int, help="tamanho do disco em GiB, com alteração persistente")
+    parser.add_argument("--network", action=argparse.BooleanOptionalAction, help="habilitar ou desabilitar a rede")
+    parser.add_argument("--display", choices=("gtk", "none"), help="tipo de exibição")
+    parser.add_argument("--acceleration", choices=("auto", "kvm", "tcg"), help="aceleração do QEMU")
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog="winlix", description="Gerencie VMs Windows do Winlix no Linux.")
@@ -385,6 +467,9 @@ def main():
     commands.add_parser("list", aliases=["ps"], help="listar VMs ativas, PIDs e apelidos")
     start = commands.add_parser("start", help="iniciar uma VM já instalada")
     start.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
+    add_vm_options(start)
+    configuration = commands.add_parser("config", help="mostrar a configuração efetiva da VM")
+    configuration.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     alias = commands.add_parser("alias", help="dar um apelido a uma VM com disco instalado")
     alias.add_argument("label", type=valid_name, help="novo apelido")
     alias.add_argument("target", nargs="?", type=valid_name, help="nome da VM")
@@ -392,6 +477,15 @@ def main():
     unalias.add_argument("label", type=valid_name)
     export = commands.add_parser("export", help="exportar o disco de uma VM desligada")
     export.add_argument("output", help="arquivo .qcow2 de destino")
+    importer = commands.add_parser("import", help="criar uma VM a partir de uma cópia de um disco QCOW2")
+    importer.add_argument("input_path", help="arquivo .qcow2 de origem")
+    remove = commands.add_parser("remove", help="remover uma VM desligada")
+    remove.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
+    removal = remove.add_mutually_exclusive_group(required=True)
+    removal.add_argument("--keep-volume", action="store_true", help="manter o disco para futura importação")
+    removal.add_argument("--delete-volume", action="store_true", help="apagar o disco permanentemente")
+    update = commands.add_parser("update", help="consultar e instalar a versão mais recente do Winlix")
+    update.add_argument("--check", action="store_true", help="consultar sem instalar")
     commands.add_parser("share", help="criar e mostrar a pasta do CD compartilhado")
     exchange = commands.add_parser("exchange", help="transferir arquivos entre a VM e o host")
     exchange.add_argument("--port", type=int, default=8000)
@@ -406,6 +500,7 @@ def main():
     install.add_argument("--iso", help="caminho da ISO oficial do Windows")
     install.add_argument("--locale", choices=("en-us", "pt-br"), help="idioma da mídia e da instalação")
     install.add_argument("--manual", action="store_true", help="usar o instalador interativo")
+    add_vm_options(install)
     stop = commands.add_parser("stop", help="solicitar o desligamento via ACPI")
     stop.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     stop.add_argument("--force", action="store_true", help="desligar abruptamente pelo QEMU")
@@ -421,13 +516,19 @@ def main():
     if arguments.action in ("alias", "unalias"):
         manage_alias(arguments.label, selector, remove=arguments.action == "unalias")
         return
+    if arguments.action == "remove":
+        remove_vm(selector, arguments.delete_volume)
+        return
+    if arguments.action == "update":
+        load_module("updater").update(version_file.read_text().strip(), arguments.check)
+        return
     if arguments.action == "iso" and arguments.iso_action == "search":
         load_module("iso_catalog").search(arguments.query)
         return
 
     with namespace_lock():
         name = resolve_vm(selector)
-        if arguments.action in ("install", "share", "exchange"):
+        if arguments.action in ("install", "import", "share", "exchange"):
             directory(name).mkdir(parents=True, exist_ok=True)
     if arguments.action == "stop":
         if arguments.timeout < 1:
@@ -435,6 +536,8 @@ def main():
         stop_vm(name, arguments.force, arguments.timeout)
     elif arguments.action == "export":
         export_disk(name, arguments.output)
+    elif arguments.action == "import":
+        import_disk(name, arguments.input_path)
     elif arguments.action == "exchange":
         if not 0 <= arguments.port <= 65535:
             parser.error("--port deve estar entre 0 e 65535.")
@@ -444,9 +547,17 @@ def main():
         shared.mkdir(parents=True, exist_ok=True)
         print(shared)
     else:
-        config = read_config(name)
+        overrides = {
+            key: value for key in ("ram_mib", "cpus", "disk_gib", "network", "display", "acceleration")
+            if (value := getattr(arguments, key, None)) is not None
+        }
+        config = read_config(name, overrides)
+        if arguments.action == "config":
+            print(json.dumps({"vm": name, "sources": [str(path) for path in config_paths(name) if path.is_file()],
+                              "settings": config}, indent=2, ensure_ascii=False))
+            return
         if arguments.action == "start":
-            launch(name, config, None)
+            launch(name, config, None, grow_disk=arguments.disk_gib is not None)
             return
         catalog = load_module("iso_catalog")
         locale = arguments.locale or config["iso_locale"]

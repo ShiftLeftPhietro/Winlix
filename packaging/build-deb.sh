@@ -28,4 +28,7 @@ if [ "$1" = configure ] && command -v udevadm >/dev/null; then
 fi
 POSTINST
 chmod 755 "$stage/DEBIAN/postinst"
-dpkg-deb --root-owner-group --build "$stage" "$output/winlix_${version}_amd64.deb"
+package="$output/winlix_${version}_amd64.deb"
+dpkg-deb --root-owner-group --build "$stage" "$package"
+checksum=$(sha256sum "$package" | cut -d' ' -f1)
+printf '{ "version": "%s", "sha256": "%s" }\n' "$version" "$checksum" > "$output/update.json"

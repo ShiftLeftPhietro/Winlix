@@ -5,12 +5,12 @@ cd "$(dirname "$0")/.."
 root=${DESTDIR:-}
 prefix=${PREFIX:-/usr/local}
 install -Dm755 bin/winlix "$root$prefix/bin/winlix"
-for file in winlix.py exchange.py iso_catalog.py autounattend.xml firstlogon.ps1; do
+for file in winlix.py exchange.py iso_catalog.py updater.py autounattend.xml firstlogon.ps1; do
     install -Dm644 "src/$file" "$root$prefix/lib/winlix/$file"
 done
 install -Dm644 VERSION "$root$prefix/lib/winlix/VERSION"
 install -Dm644 etc/winlix.toml "$root$prefix/lib/winlix/winlix.toml"
-install -d "$root/etc/winlix/vms"
+install -d "$root/etc/winlix/vms" "$root/etc/winlix/conf.d"
 if [ ! -e "$root/etc/winlix/winlix.toml" ]; then
     install -m644 etc/winlix.toml "$root/etc/winlix/winlix.toml"
 fi
