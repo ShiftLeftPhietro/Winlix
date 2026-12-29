@@ -332,6 +332,9 @@ def launch(name, config, iso, manual=False, locale="en-US"):
             "-drive", f"file={qemu_value(disk)},if=none,id=hd,format=qcow2,discard=unmap",
             "-device", "ide-hd,drive=hd,bus=ide.0,bootindex=1",
         ]
+        splash = folder / "boot.bmp"
+        if splash.is_file():
+            args += ["-boot", f"menu=on,splash={qemu_value(splash)},splash-time=2500"]
         if iso is not None:
             args += ["-drive", f"file={qemu_value(iso)},if=none,id=win,media=cdrom,readonly=on",
                      "-device", "ide-cd,drive=win,bus=ide.1,bootindex=2"]

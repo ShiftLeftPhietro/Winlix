@@ -4,12 +4,12 @@ O Winlix executa máquinas virtuais Windows no Linux com QEMU e é voltado à op
 
 ## Instalação no Ubuntu 24.04 (x86-64)
 
-[Baixar pacote Debian](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix_0.2.1_amd64.deb) · [Baixar frontend Flatpak](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix.flatpak)
+[Baixar pacote Debian](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix_0.2.2_amd64.deb) · [Baixar frontend Flatpak](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix.flatpak)
 
 Baixe o pacote Debian e instale com o APT para resolver as dependências.
 
 ```sh
-sudo apt install ./winlix_0.2.1_amd64.deb
+sudo apt install ./winlix_0.2.2_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -72,7 +72,7 @@ winlix stop scania-r560
 winlix --vm scania-r560 export ~/Downloads/Winlix-Scania-R560.qcow2
 ```
 
-Para usar uma imagem exportada, crie a pasta da VM com `winlix --vm scania-r560 share` e copie a imagem para `windows.qcow2` na pasta acima de `shared`. Em seguida, use `winlix start scania-r560`.
+Para usar uma imagem exportada, crie a pasta da VM com `winlix --vm scania-r560 share` e copie a imagem para `windows.qcow2` na pasta acima de `shared`. Em seguida, use `winlix start scania-r560`. Para exibir a marca no início do boot, copie também o arquivo `boot.bmp` para a mesma pasta de `windows.qcow2`.
 
 A exportação inclui o disco convidado completo. Confira as contas, os arquivos e os termos aplicáveis antes de compartilhar a imagem.
 
