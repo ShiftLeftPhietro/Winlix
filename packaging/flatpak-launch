@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+if ! flatpak-spawn --host /usr/bin/test -x /usr/bin/winlix &&
+   ! flatpak-spawn --host /usr/bin/test -x /usr/local/bin/winlix; then
+    printf '%s\n' 'Instale primeiro o pacote nativo do Winlix no host.' >&2
+    exit 1
+fi
+if flatpak-spawn --host /usr/bin/test -x /usr/bin/winlix; then
+    backend=/usr/bin/winlix
+else
+    backend=/usr/local/bin/winlix
+fi
+exec flatpak-spawn --host "$backend" "$@"

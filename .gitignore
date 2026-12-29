@@ -1,0 +1,8 @@
+__pycache__/
+dist/
+.flatpak-builder/
+build-dir/
+*.qcow2
+*.iso
+*.exe
+*.password

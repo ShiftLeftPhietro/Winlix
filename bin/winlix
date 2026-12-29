@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+parent=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+backend="$parent/lib/winlix/winlix.py"
+if [ ! -r "$backend" ]; then
+    backend="$parent/src/winlix.py"
+fi
+exec python3 -I "$backend" "$@"

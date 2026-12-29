@@ -1,0 +1,18 @@
+# Valores padrão para todas as VMs do usuário.
+ram_mib = 4096
+cpus = 4
+disk_gib = 64
+network = true
+display = "gtk"
+# auto usa KVM quando disponível e TCG nos demais casos.
+acceleration = "auto"
+usb_devices = ["2890:0201"]
+
+# Usados pela instalação automatizada do Windows.
+windows_user = "winlix"
+auto_logon = false
+# Em branco, a senha é solicitada ao instalar. É possível apontar para um
+# arquivo absoluto legível pelo operador, com permissões restritas.
+password_file = ""
+# Atalho opcional para a ISO oficial. Também se pode passar --iso.
+iso = ""
