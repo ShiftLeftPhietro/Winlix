@@ -372,6 +372,11 @@ def launch(name, config, iso, manual=False, locale="en-US"):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog="winlix", description="Gerencie VMs Windows do Winlix no Linux.")
+    version_file = ASSETS / "VERSION"
+    if not version_file.is_file():
+        version_file = ASSETS.parent / "VERSION"
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {version_file.read_text().strip()}")
     parser.add_argument("--vm", type=valid_name, help="nome ou apelido da VM (padrão: default)")
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("list", aliases=["ps"], help="listar VMs ativas, PIDs e apelidos")

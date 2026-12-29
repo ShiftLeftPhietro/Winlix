@@ -4,12 +4,13 @@ O Winlix executa máquinas virtuais Windows no Linux com QEMU e é voltado à op
 
 ## Instalação no Ubuntu 24.04 (x86-64)
 
-[Baixar pacote Debian](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix_0.2.0_amd64.deb) · [Perfil Scania R560](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix-scania_0.2.0_all.deb) · [Baixar frontend Flatpak](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix.flatpak)
+[Baixar pacote Debian](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix_0.2.1_amd64.deb) · [Baixar frontend Flatpak](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix.flatpak)
 
 Baixe o pacote Debian e instale com o APT para resolver as dependências.
 
 ```sh
-sudo apt install ./winlix_0.2.0_amd64.deb
+sudo apt install ./winlix_0.2.1_amd64.deb
+winlix --version
 winlix --help
 ```
 
@@ -55,25 +56,27 @@ Os discos, logs e arquivos de cada VM ficam em `${XDG_DATA_HOME:-~/.local/share}
 
 Para trocar arquivos nos dois sentidos, execute `winlix exchange` e abra no Windows o endereço exibido com o token da sessão. O servidor escuta no loopback do Linux e a VM o alcança pela rede de usuário do QEMU. Os arquivos ficam em `exchange/`, com limite de 256 MiB por envio. Pressione Ctrl+C para encerrar a sessão.
 
-## Perfil Scania R560 e exportação
+## Scania R560 e exportação
 
-O pacote complementar instala o perfil Scania R560 com passagem USB para o Teknic ClearPath e o comando `winlix-scania`. Ele usa um instalador do MSP obtido com a Teknic ou aquele do kit original em `~/Downloads/windows_vm`. A imagem do Windows é criada no computador do operador.
+O perfil usa o mesmo comando `winlix`. Para montar uma VM do Scania R560, use a pasta de compartilhamento da VM `scania-r560` e coloque nela o instalador `MSP_Installer*.exe` da Teknic.
 
 ```sh
-sudo apt install ./winlix_0.2.0_amd64.deb ./winlix-scania_0.2.0_all.deb
-winlix-scania --msp ~/Downloads/motor_setup.zip
+winlix --vm scania-r560 share
+winlix --vm scania-r560 install
 ```
 
-O comando aceita `--iso` e `--locale`. No primeiro login, conclua o instalador e confirme a instalação do driver da Teknic. Quando terminar e o Windows estiver desligado, gere uma cópia do disco:
+No primeiro login, conclua o instalador do MSP e confirme a instalação do driver da Teknic. Com a VM desligada, gere uma cópia do disco:
 
 ```sh
 winlix stop scania-r560
-winlix --vm scania-r560 export ~/Downloads/scania-r560.qcow2
+winlix --vm scania-r560 export ~/Downloads/Winlix-Scania-R560.qcow2
 ```
 
-A exportação inclui todo o disco convidado, incluindo contas, arquivos e softwares instalados. Confira o conteúdo antes de compartilhar o arquivo.
+Para usar uma imagem exportada, crie a pasta da VM com `winlix --vm scania-r560 share` e copie a imagem para `windows.qcow2` na pasta acima de `shared`. Em seguida, use `winlix start scania-r560`.
 
-[Catálogo oficial da Microsoft](https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise) · [Downloads da Teknic](https://teknic.com/downloads/)
+A exportação inclui o disco convidado completo. Confira as contas, os arquivos e os termos aplicáveis antes de compartilhar a imagem.
+
+[Catálogo de ISOs do Winlix](https://github.com/ShiftLeftPhietro/Winlix/tree/isos) · [Downloads da Teknic](https://teknic.com/downloads/)
 
 ## Configuração do sistema
 

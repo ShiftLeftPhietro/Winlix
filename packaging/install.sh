@@ -8,6 +8,7 @@ install -Dm755 bin/winlix "$root$prefix/bin/winlix"
 for file in winlix.py exchange.py iso_catalog.py autounattend.xml firstlogon.ps1; do
     install -Dm644 "src/$file" "$root$prefix/lib/winlix/$file"
 done
+install -Dm644 VERSION "$root$prefix/lib/winlix/VERSION"
 install -Dm644 etc/winlix.toml "$root$prefix/lib/winlix/winlix.toml"
 install -d "$root/etc/winlix/vms"
 if [ ! -e "$root/etc/winlix/winlix.toml" ]; then
