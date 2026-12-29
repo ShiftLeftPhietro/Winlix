@@ -1,5 +1,7 @@
 # pronto-windows
 
+Catálogo de distribuição separado: [Pronto-ISOs, branch `isos`](https://github.com/ShiftLeftPhietro/Pronto-ISOs/tree/isos).
+
 Imagem de VM Pronto para o Winlix no Linux. O formato do disco exportado é QCOW2. O perfil usa Windows 11 Enterprise LTSC 2024 Evaluation x64, ClearPath MSP 2.0.144 e a identidade visual da Pronto.
 
 ## Usar uma imagem exportada
