@@ -16,5 +16,13 @@
       "locale": "pt-br",
       "download": "https://go.microsoft.com/fwlink/?linkid=2289301"
     }
+  ],
+  "custom_profiles": [
+    {
+      "name": "pronto-windows",
+      "artifact": "pronto-windows.qcow2",
+      "format": "qcow2",
+      "documentation": "pronto-windows/README.md"
+    }
   ]
 }

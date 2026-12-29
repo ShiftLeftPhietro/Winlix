@@ -17,3 +17,7 @@ winlix install --locale pt-br --iso ~/Downloads/arquivo-pt-br.iso
 Para usar a ISO em uma VM Scania R560, forneça separadamente o instalador do ClearPath MSP. Os arquivos desta branch são referências para a mídia de instalação.
 
 [Microsoft Evaluation Center](https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise) · [Downloads da Teknic](https://teknic.com/downloads/)
+
+## Imagem personalizada
+
+[pronto-windows](pronto-windows/README.md)
