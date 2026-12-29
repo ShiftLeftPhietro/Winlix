@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 root=${DESTDIR:-}
 prefix=${PREFIX:-/usr/local}
 install -Dm755 bin/winlix "$root$prefix/bin/winlix"
-for file in winlix.py exchange.py autounattend.xml firstlogon.ps1; do
+for file in winlix.py exchange.py iso_catalog.py autounattend.xml firstlogon.ps1; do
     install -Dm644 "src/$file" "$root$prefix/lib/winlix/$file"
 done
 install -Dm644 etc/winlix.toml "$root$prefix/lib/winlix/winlix.toml"

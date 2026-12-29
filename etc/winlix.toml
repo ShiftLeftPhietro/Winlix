@@ -16,3 +16,4 @@ auto_logon = false
 password_file = ""
 # Atalho opcional para a ISO oficial. Também se pode passar --iso.
 iso = ""
+iso_locale = "en-us"
