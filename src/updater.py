@@ -6,14 +6,16 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 PUBLISHED = "https://raw.githubusercontent.com/ShiftLeftPhietro/Winlix/packages"
+MANIFEST = "https://api.github.com/repos/ShiftLeftPhietro/Winlix/contents/update.json?ref=packages"
 
 
 def latest():
     try:
-        with urlopen(f"{PUBLISHED}/update.json", timeout=15) as response:
+        request = Request(MANIFEST, headers={"Accept": "application/vnd.github.raw+json"})
+        with urlopen(request, timeout=15) as response:
             data = response.read(8193)
     except OSError as error:
         raise ValueError(f"Não foi possível consultar a atualização do Winlix: {error}") from error
