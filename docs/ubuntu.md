@@ -7,7 +7,7 @@ O Winlix cria e administra VMs Windows com QEMU para cada usuário. Este guia us
 Baixe o Debian em [Winlix Releases](https://github.com/ShiftLeftPhietro/Winlix/releases). Na pasta do download, execute:
 
 ```sh
-sudo apt install ./winlix_0.5.3_amd64.deb
+sudo apt install ./winlix_0.5.4_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -21,6 +21,8 @@ Use `winlix config bancada` para consultar fontes, parâmetros e perfil efetivos
 Para manter a VM sem rede durante a primeira configuração do Windows, execute `winlix config bancada --no-network`. Depois de criar a conta local, desligue a VM e execute `winlix config bancada --network`. O ajuste fica salvo na configuração dessa VM.
 
 Para usar o virt-viewer, execute `winlix start bancada --display spice`. `winlix config bancada --display spice` mantém essa escolha nos próximos boots. O pacote Debian inclui a dependência `virt-viewer`; uma instalação pelo código exige `sudo apt install virt-viewer`. O redimensionamento automático da área de trabalho requer drivers e o agente SPICE dentro do Windows. O ganho principal de velocidade do sistema vem do KVM, indicado por `winlix doctor bancada`.
+
+Para preencher o monitor, use `winlix config bancada --display spice --fullscreen` e `winlix restart bancada`. Baixe as SPICE Guest Tools em <https://www.spice-space.org/download.html>, copie o instalador para o diretório exibido por `winlix share bancada` e reinicie a VM. Instale as ferramentas como administrador no Windows a partir do CD **Winlix** e reinicie o convidado. Até o driver e o agente SPICE estarem ativos, o Windows pode continuar em 1024×768 com bordas laterais. O visualizador em tela cheia não altera sozinho a resolução do sistema convidado.
 
 Para configurar uma bancada, crie ~/.config/winlix/vms/bancada.toml com:
 
@@ -70,12 +72,15 @@ winlix ps
 winlix alias oficina bancada
 winlix start oficina --no-network
 winlix stop oficina
+winlix restart oficina
 winlix export bancada ~/Downloads/bancada-backup.iso
 ```
 
 A exportação precisa de uma VM desligada e de um destino novo. A ISO inicializável inclui o disco, o perfil, o bitmap e os arquivos compartilhados. Inicie outro computador pela ISO e siga o assistente de recuperação para escolher a partição Linux e a pasta pessoal de destino. `winlix list` inclui VMs desligadas; `winlix ps` mostra as ativas. Se quiser somente uma cópia do disco, use a extensão `.qcow2`. `start --disk-gib` pode aumentar a capacidade virtual de forma persistente. Depois, amplie a partição pelo Windows.
 
 Use `winlix stop NOME` com o nome exato de `winlix list`. Sem nome, `stop` escolhe a única VM ativa. Se o nome não existir, o Winlix sugere o mais próximo.
+
+Para acessar o Windows pelo SSH, execute `winlix ssh NOME --prepare` e, no CD **Winlix** do convidado, execute `Winlix-Enable-SSH.cmd` como administrador. A instalação do recurso OpenSSH Server precisa de rede no Windows. Depois use `winlix ssh NOME --user USUARIO`, `winlix exec NOME --user USUARIO --command 'Get-Date'` ou `winlix exec NOME --user USUARIO --script ./tarefa.ps1`. A porta SSH encaminhada fica disponível somente em `127.0.0.1` no host; `winlix config NOME --ssh-port 2222` permite escolhê-la.
 
 ## Remover e atualizar
 

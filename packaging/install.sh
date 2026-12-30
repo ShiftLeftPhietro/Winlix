@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 root=${DESTDIR:-}
 prefix=${PREFIX:-/usr/local}
 install -Dm755 bin/winlix "$root$prefix/bin/winlix"
-for file in winlix.py recovery.py exchange.py iso_catalog.py updater.py autounattend.xml firstlogon.ps1; do
+for file in winlix.py recovery.py exchange.py iso_catalog.py updater.py autounattend.xml firstlogon.ps1 Winlix-Enable-SSH.ps1 Winlix-Enable-SSH.cmd; do
     install -Dm644 "src/$file" "$root$prefix/lib/winlix/$file"
 done
 install -Dm644 protocol/winlix-image-v1.schema.json "$root$prefix/share/winlix/protocol/winlix-image-v1.schema.json"

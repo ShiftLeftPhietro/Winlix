@@ -35,6 +35,20 @@ class StopTests(unittest.TestCase):
                 winlix.main()
             stop.assert_called_once_with("pronto-windows", False, 60)
 
+    def test_restart_stops_then_starts_same_vm(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(winlix, "DATA", Path(temporary)), patch.object(
+            winlix, "USER_CONFIG", Path(temporary) / "config"
+        ), patch.object(winlix, "CONFIG", Path(temporary) / "system"):
+            folder = Path(temporary) / "vms/demo"
+            folder.mkdir(parents=True)
+            (folder / "windows.qcow2").write_bytes(b"disk")
+            order = []
+            with patch.object(winlix, "stop_vm", side_effect=lambda *args: order.append(("stop", args))), patch.object(
+                winlix, "launch", side_effect=lambda *args, **kwargs: order.append(("start", args[0]))
+            ), patch.object(sys, "argv", ["winlix", "restart", "demo"]):
+                winlix.main()
+            self.assertEqual(order, [("stop", ("demo", False, 60)), ("start", "demo")])
+
 
 if __name__ == "__main__":
     unittest.main()

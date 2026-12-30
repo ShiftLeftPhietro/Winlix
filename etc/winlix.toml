@@ -4,9 +4,12 @@ cpus = 4
 disk_gib = 64
 network = true
 display = "gtk"
+fullscreen = false
 # auto usa KVM quando disponível e TCG nos demais casos.
 acceleration = "auto"
 usb_devices = ["2890:0201"]
+# 0 escolhe uma porta local estável a partir do nome da VM para encaminhar SSH.
+ssh_port = 0
 
 # Usados pela instalação automatizada do Windows.
 windows_user = "winlix"

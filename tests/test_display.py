@@ -44,8 +44,43 @@ class DisplayTests(unittest.TestCase):
                 winlix.launch("demo", config, None)
             arguments = launch.call_args.args[0]
             self.assertEqual(arguments[arguments.index("-display") + 1], "spice-app")
-            self.assertEqual(arguments[arguments.index("-vga") + 1], "qxl")
+            self.assertEqual(arguments[arguments.index("-vga") + 1], "none")
+            self.assertIn("qxl-vga,vgamem_mb=64,ram_size_mb=128,vram_size_mb=64", arguments)
             self.assertIn("spicevmc,id=vdagent,name=vdagent", arguments)
+
+    def test_fullscreen_spice_uses_private_socket_and_viewer(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            data = Path(temporary) / "winlix"
+            folder = data / "vms/demo"
+            folder.mkdir(parents=True)
+            (folder / "windows.qcow2").write_bytes(b"qcow2")
+            with patch.object(winlix, "USER_CONFIG", Path(temporary) / "config"), patch.object(
+                winlix, "CONFIG", Path(temporary) / "system"
+            ):
+                config = winlix.read_config("demo", {"display": "spice", "fullscreen": True,
+                                                       "acceleration": "tcg", "usb_devices": []})
+            class Process:
+                pid = 123
+
+                def poll(self):
+                    return None
+
+            with patch.dict(os.environ, {"XDG_RUNTIME_DIR": temporary}), patch.object(
+                winlix, "DATA", data
+            ), patch.object(winlix, "qmp", side_effect=[None, {"running": True}]), patch.object(
+                winlix.shutil, "which", return_value="/usr/bin/remote-viewer"
+            ), patch.object(winlix.subprocess, "Popen", return_value=Process()) as launches, patch.object(
+                winlix.time, "sleep"
+            ), contextlib.redirect_stdout(io.StringIO()):
+                winlix.launch("demo", config, None)
+            qemu = launches.call_args_list[0].args[0]
+            viewer = launches.call_args_list[1].args[0]
+            self.assertEqual(qemu[qemu.index("-display") + 1], "none")
+            self.assertIn("-spice", qemu)
+            self.assertIn("unix=on,addr=", qemu[qemu.index("-spice") + 1])
+            self.assertIn("hostfwd=tcp:127.0.0.1:", qemu[qemu.index("-nic") + 1])
+            self.assertEqual(viewer[:3], ["remote-viewer", "--full-screen", "--auto-resize=always"])
+            self.assertTrue(viewer[3].startswith("spice+unix:///"))
 
 
 if __name__ == "__main__":

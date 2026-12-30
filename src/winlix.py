@@ -1,5 +1,6 @@
 """Comandos do Winlix para administrar máquinas QEMU por usuário."""
 import argparse
+import base64
 import contextlib
 import difflib
 import fcntl
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import zlib
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -57,6 +59,7 @@ def read_config(name, overrides=None):
             unknown = values.keys() - {
                 "ram_mib", "cpus", "disk_gib", "network", "acceleration",
                 "usb_devices", "windows_user", "auto_logon", "password_file", "iso", "display",
+                "fullscreen", "ssh_port",
                 "iso_locale",
             }
             if unknown:
@@ -66,7 +69,7 @@ def read_config(name, overrides=None):
     for key in ("ram_mib", "cpus", "disk_gib"):
         if type(config[key]) is not int or config[key] < 1:
             raise WinlixError(f"{key} deve ser um inteiro positivo.")
-    for key in ("network", "auto_logon"):
+    for key in ("network", "auto_logon", "fullscreen"):
         if type(config[key]) is not bool:
             raise WinlixError(f"{key} deve ser true ou false.")
     for key in ("windows_user", "password_file", "iso", "iso_locale"):
@@ -82,7 +85,68 @@ def read_config(name, overrides=None):
         raise WinlixError("acceleration deve ser auto, kvm ou tcg.")
     if config["display"] not in ("gtk", "spice", "none"):
         raise WinlixError("display deve ser gtk, spice ou none.")
+    if config["fullscreen"] and config["display"] == "none":
+        raise WinlixError("fullscreen exige display gtk ou spice.")
+    if type(config["ssh_port"]) is not int or not 0 <= config["ssh_port"] <= 65535:
+        raise WinlixError("ssh_port deve estar entre 0 e 65535 (0 escolhe automaticamente).")
     return config
+
+
+def ssh_port(name, config):
+    return config["ssh_port"] or 22000 + zlib.crc32(name.encode()) % 20000
+
+
+def prepare_ssh(name):
+    if not (directory(name) / "windows.qcow2").is_file():
+        raise WinlixError(f"{name} ainda não tem um disco instalado.")
+    shared = directory(name) / "shared"
+    shared.mkdir(parents=True, exist_ok=True)
+    for filename in ("Winlix-Enable-SSH.ps1", "Winlix-Enable-SSH.cmd"):
+        source = ASSETS / filename
+        destination = shared / filename
+        if destination.exists() and destination.read_bytes() != source.read_bytes():
+            raise WinlixError(f"{destination} já existe com conteúdo diferente; escolha outro destino.")
+        if not destination.exists():
+            shutil.copyfile(source, destination)
+    print(f"Arquivos para ativar SSH preparados em {shared}.")
+    print("Inicie a VM e execute Winlix-Enable-SSH.cmd como administrador na unidade de CD do Winlix.")
+
+
+def ssh_arguments(name, config, user=None, port=None):
+    if not (directory(name) / "windows.qcow2").is_file():
+        raise WinlixError(f"{name} ainda não tem um disco instalado.")
+    if not config["network"]:
+        raise WinlixError(f"A rede de {name} está desligada. Use winlix config {name} --network.")
+    if qmp(name, "query-status") is None:
+        raise WinlixError(f"Inicie {name} antes de acessar via SSH.")
+    if shutil.which("ssh") is None:
+        raise WinlixError("Instale openssh-client no host para usar SSH.")
+    user = user or config["windows_user"]
+    if not isinstance(user, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", user):
+        raise WinlixError("Informe um usuário Windows válido com --user.")
+    port = port if port is not None else ssh_port(name, config)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise WinlixError("A porta SSH deve estar entre 1 e 65535.")
+    return ["ssh", "-p", str(port), "-o", f"HostKeyAlias=winlix-{name}",
+            "-o", "CheckHostIP=no", "-o", "ConnectTimeout=10", f"{user}@127.0.0.1"]
+
+
+def run_ssh(name, config, user=None, port=None, command=None, script=None):
+    connection = ssh_arguments(name, config, user, port)
+    if command is not None:
+        encoded = base64.b64encode(command.encode("utf-16le")).decode("ascii")
+        subprocess.run([*connection, f"powershell.exe -NoProfile -NonInteractive -EncodedCommand {encoded}"],
+                       check=True)
+    elif script is not None:
+        path = Path(script).expanduser().resolve()
+        if not path.is_file() or path.suffix.lower() != ".ps1":
+            raise WinlixError("--script deve apontar para um arquivo .ps1 existente no host.")
+        with path.open("rb") as source:
+            subprocess.run([*connection,
+                            "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -"],
+                           stdin=source, check=True)
+    else:
+        subprocess.run(connection, check=True)
 
 
 def set_vm_setting(name, key, value):
@@ -692,6 +756,20 @@ def qemu_value(path):
     return str(path).replace(",", ",,")
 
 
+def open_viewer(name, path, folder):
+    command = ["remote-viewer", "--full-screen", "--auto-resize=always",
+               f"spice+unix://{path}"]
+    try:
+        with (folder / "viewer.log").open("ab") as output:
+            viewer = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
+                                      stderr=subprocess.STDOUT, start_new_session=True)
+        time.sleep(0.5)
+        if viewer.poll() is not None:
+            print(f"O visualizador encerrou. Consulte {folder / 'viewer.log'}; a VM permanece ativa.")
+    except OSError as error:
+        print(f"Não foi possível abrir o virt-viewer: {error}. A VM permanece ativa.")
+
+
 def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, profile=None, explicit=()):
     folder = directory(name)
     disk = folder / "windows.qcow2"
@@ -712,6 +790,10 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, pro
                 require_disk_capacity(disk, profile)
         monitor.parent.mkdir(parents=True, exist_ok=True)
         monitor.unlink(missing_ok=True)
+        full_spice = config["display"] == "spice" and config["fullscreen"]
+        spice_socket = monitor.with_name(f"{name}.spice.sock") if full_spice else None
+        if spice_socket is not None:
+            spice_socket.unlink(missing_ok=True)
         kvm_available = os.access("/dev/kvm", os.R_OK | os.W_OK)
         acceleration = config["acceleration"]
         if acceleration == "kvm" and not kvm_available:
@@ -720,22 +802,29 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, pro
             acceleration = "kvm" if kvm_available else "tcg"
         if config["display"] == "spice" and shutil.which("remote-viewer") is None:
             raise WinlixError("Instale virt-viewer para usar --display spice.")
-        display = "spice-app" if config["display"] == "spice" else config["display"]
+        display = ("none" if full_spice else "spice-app") if config["display"] == "spice" else (
+            "gtk,full-screen=on" if config["display"] == "gtk" and config["fullscreen"] else config["display"]
+        )
+        nic = (f"user,model=e1000e,hostfwd=tcp:127.0.0.1:{ssh_port(name, config)}-:22"
+               if config["network"] else "none")
         args = [
             "qemu-system-x86_64", "-name", f"winlix-{name}",
             "-machine", f"q35,accel={acceleration}",
             "-cpu", "host" if acceleration == "kvm" else "max",
             "-m", str(config["ram_mib"]), "-smp", str(config["cpus"]),
             "-rtc", "base=localtime", "-display", display,
-            "-vga", "qxl" if config["display"] == "spice" else "std",
+            "-vga", "none" if config["display"] == "spice" else "std",
             "-qmp", f"unix:{qemu_value(monitor)},server=on,wait=off",
             "-pidfile", str(pid_file), "-device", "qemu-xhci,id=xhci",
             "-device", "usb-tablet,bus=xhci.0",
-            "-nic", "user,model=e1000e" if config["network"] else "none",
+            "-nic", nic,
             "-drive", f"file={qemu_value(disk)},if=none,id=hd,format=qcow2,discard=unmap",
             "-device", "ide-hd,drive=hd,bus=ide.0,bootindex=1",
         ]
         if config["display"] == "spice":
+            args += ["-device", "qxl-vga,vgamem_mb=64,ram_size_mb=128,vram_size_mb=64"]
+            if full_spice:
+                args += ["-spice", f"unix=on,addr={qemu_value(spice_socket)},disable-ticketing=on"]
             args += ["-device", "virtio-serial-pci", "-chardev", "spicevmc,id=vdagent,name=vdagent",
                      "-device", "virtserialport,chardev=vdagent,name=com.redhat.spice.0"]
         splash = folder / "boot.bmp"
@@ -770,6 +859,8 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, pro
                     status = qmp(name, "query-status")
                     if status and status["running"]:
                         print(f"{name} iniciada (PID {process.pid}, {acceleration.upper()}).")
+                        if full_spice:
+                            open_viewer(name, spice_socket, folder)
                         return
                     time.sleep(0.1)
                 raise WinlixError(f"O QEMU não confirmou a inicialização. Consulte {log}.")
@@ -789,6 +880,9 @@ def add_vm_options(parser):
     parser.add_argument("--disk-gib", type=int, help="tamanho do disco em GiB, com alteração persistente")
     parser.add_argument("--network", action=argparse.BooleanOptionalAction, help="habilitar ou desabilitar a rede")
     parser.add_argument("--display", choices=("gtk", "spice", "none"), help="janela GTK, SPICE ou sem janela")
+    parser.add_argument("--fullscreen", action=argparse.BooleanOptionalAction,
+                        help="abrir o visualizador em tela cheia")
+    parser.add_argument("--ssh-port", type=int, help="porta local para o SSH da VM (0 escolhe automaticamente)")
     parser.add_argument("--acceleration", choices=("auto", "kvm", "tcg"), help="aceleração do QEMU")
 
 
@@ -801,9 +895,9 @@ def main():
         description=f"{BANNER}\n\nGerencie máquinas virtuais Windows no Linux com QEMU.",
         epilog="""Comandos por tarefa
   Preparar mídia e discos    iso, install, import, export
-  Operar máquinas            start, stop, list, ps, config, remove
+  Operar máquinas            start, stop, restart, list, ps, config, remove
   Gerenciar apelidos         alias, unalias
-  Transferir arquivos        share, exchange
+  Acessar Windows            ssh, exec, share, exchange
   Atualizar o Winlix         update
 
 Exemplos
@@ -834,6 +928,9 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
                                help="salvar rede ligada ou desligada para os próximos boots")
     configuration.add_argument("--display", choices=("gtk", "spice", "none"),
                                help="salvar o visualizador para os próximos boots")
+    configuration.add_argument("--fullscreen", action=argparse.BooleanOptionalAction,
+                               help="salvar preferência de tela cheia")
+    configuration.add_argument("--ssh-port", type=int, help="salvar porta SSH local (0 escolhe automaticamente)")
     doctor = commands.add_parser("doctor", help="verificar KVM, QEMU, disco, rede, perfil e USB da VM")
     doctor.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     alias = commands.add_parser("alias", help="dar um apelido a uma VM com disco instalado")
@@ -863,6 +960,18 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     exchange = commands.add_parser("exchange", help="transferir arquivos entre a VM e o host")
     exchange.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     exchange.add_argument("--port", type=int, default=8000)
+    ssh = commands.add_parser("ssh", help="abrir um terminal SSH na VM Windows")
+    ssh.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
+    ssh.add_argument("--user", help="usuário local do Windows")
+    ssh.add_argument("--port", type=int, help="porta SSH local, se foi alterada ao iniciar a VM")
+    ssh.add_argument("--prepare", action="store_true", help="preparar ativação do OpenSSH Server no CD compartilhado")
+    remote_exec = commands.add_parser("exec", help="executar PowerShell ou um script .ps1 via SSH")
+    remote_exec.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
+    remote_exec.add_argument("--user", help="usuário local do Windows")
+    remote_exec.add_argument("--port", type=int, help="porta SSH local, se foi alterada ao iniciar a VM")
+    execution = remote_exec.add_mutually_exclusive_group(required=True)
+    execution.add_argument("--command", help="comando PowerShell a executar")
+    execution.add_argument("--script", type=Path, help="script .ps1 do host a executar na VM")
     catalog = commands.add_parser("iso", help="pesquisar e baixar ISOs oficiais compatíveis")
     catalog_actions = catalog.add_subparsers(dest="iso_action", required=True)
     search = catalog_actions.add_parser("search", help="consultar o catálogo atual da Microsoft")
@@ -882,6 +991,11 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     stop.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     stop.add_argument("--force", action="store_true", help="desligar abruptamente pelo QEMU")
     stop.add_argument("--timeout", type=int, default=60, help="tempo de espera em segundos")
+    restart = commands.add_parser("restart", help="desligar e iniciar novamente uma VM")
+    restart.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
+    restart.add_argument("--force", action="store_true", help="desligar abruptamente antes de reiniciar")
+    restart.add_argument("--timeout", type=int, default=60, help="tempo para o desligamento normal")
+    add_vm_options(restart)
     arguments = parser.parse_args()
     target = getattr(arguments, "target", None)
     if arguments.action == "install" and arguments.target_or_iso:
@@ -922,7 +1036,7 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     if target and arguments.vm:
         parser.error("Informe o nome da VM em uma única posição.")
     selector = target or arguments.vm or "default"
-    if arguments.action == "stop" and target is None and arguments.vm is None:
+    if arguments.action in ("stop", "restart") and target is None and arguments.vm is None:
         current = resolve_vm("default")
         if qmp(current, "query-status") is None and not process_active(current):
             active = active_vm_names()
@@ -930,7 +1044,7 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
                 selector = active[0]
                 print(f"VM ativa encontrada: {selector}.")
             elif len(active) > 1:
-                parser.error("Há várias VMs ativas; informe o nome em winlix stop VM.")
+                parser.error(f"Há várias VMs ativas; informe o nome em winlix {arguments.action} VM.")
             elif not directory(current).is_dir():
                 print("Nenhuma VM ativa do Winlix.")
                 return
@@ -970,6 +1084,17 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
         if arguments.timeout < 1:
             parser.error("--timeout deve ser positivo.")
         stop_vm(name, arguments.force, arguments.timeout)
+    elif arguments.action == "restart":
+        if arguments.timeout < 1:
+            parser.error("--timeout deve ser positivo.")
+        overrides = {
+            key: value for key in ("ram_mib", "cpus", "disk_gib", "network", "display",
+                              "fullscreen", "ssh_port", "acceleration")
+            if (value := getattr(arguments, key, None)) is not None
+        }
+        config = read_config(name, overrides)
+        stop_vm(name, arguments.force, arguments.timeout)
+        launch(name, config, None, grow_disk=arguments.disk_gib is not None, explicit=overrides)
     elif arguments.action == "export":
         if Path(arguments.output).suffix.lower() == ".qcow2":
             export_disk(name, arguments.output)
@@ -985,14 +1110,24 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
         shared = directory(name) / "shared"
         shared.mkdir(parents=True, exist_ok=True)
         print(shared)
+    elif arguments.action == "ssh":
+        if arguments.prepare:
+            prepare_ssh(name)
+        else:
+            run_ssh(name, read_config(name), arguments.user, arguments.port)
+    elif arguments.action == "exec":
+        run_ssh(name, read_config(name), arguments.user, arguments.port,
+                arguments.command, arguments.script)
     else:
         overrides = {
-            key: value for key in ("ram_mib", "cpus", "disk_gib", "network", "display", "acceleration")
+            key: value for key in ("ram_mib", "cpus", "disk_gib", "network", "display",
+                              "fullscreen", "ssh_port", "acceleration")
             if (value := getattr(arguments, key, None)) is not None
         }
         config = read_config(name, overrides)
         if arguments.action == "config":
-            if arguments.network is not None or arguments.display is not None:
+            if (arguments.network is not None or arguments.display is not None
+                    or arguments.fullscreen is not None or arguments.ssh_port is not None):
                 if not (directory(name) / "windows.qcow2").is_file():
                     raise WinlixError(f"VM inexistente ou sem disco: {name}.")
                 if arguments.network is not None:
@@ -1000,6 +1135,14 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
                 if arguments.display is not None:
                     set_vm_setting(name, "display", json.dumps(arguments.display))
                     print(f"Visualizador de {name}: {arguments.display}.")
+                if arguments.fullscreen is not None:
+                    set_vm_setting(name, "fullscreen", "true" if arguments.fullscreen else "false")
+                    print(f"Tela cheia de {name}: {'ligada' if arguments.fullscreen else 'desligada'}.")
+                if arguments.ssh_port is not None:
+                    if not 0 <= arguments.ssh_port <= 65535:
+                        parser.error("--ssh-port deve estar entre 0 e 65535.")
+                    set_vm_setting(name, "ssh_port", str(arguments.ssh_port))
+                    print(f"Porta SSH de {name}: {arguments.ssh_port or 'automática'}.")
                 config = read_config(name)
             profile = saved_image_profile(directory(name))
             apply_image_requirements(config, profile)

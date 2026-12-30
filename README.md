@@ -44,6 +44,8 @@ O script do primeiro login copia os arquivos do CD para o desktop e abre o insta
 
 O desligamento padrão envia um pedido ACPI. Se o sistema convidado estiver travado, `winlix stop --force` encerra o QEMU imediatamente e pode perder alterações pendentes. `winlix list` mostra todas as VMs criadas, inclusive as desligadas; `winlix ps` mostra apenas as que estão em funcionamento, com PID e estado. Para outra VM, use `winlix start bancada`. Você também pode dar apelidos a discos de VMs já criadas sem mudar o nome da pasta ou da configuração:
 
+`winlix restart pronto-windows` solicita o desligamento do Windows, aguarda a VM parar e inicia com as configurações salvas. `--timeout 90` aumenta a espera; `--force` encerra o QEMU imediatamente antes de iniciar novamente.
+
 `winlix stop pronto-windows` usa o nome exibido por `winlix list`. Se houver apenas uma VM ativa, `winlix stop` sem nome escolhe essa VM. Um nome digitado incorretamente produz uma sugestão em vez de dizer que a VM já está desligada.
 
 ```sh
@@ -74,6 +76,20 @@ RAM, vCPUs, exibição, rede e aceleração escolhidas na linha de comando valem
 `winlix config bancada --no-network` salva a rede desligada para os próximos boots; `winlix config bancada --network` a religa. `winlix doctor bancada` verifica QEMU, KVM, espaço, disco, perfil, rede e os dispositivos USB configurados.
 
 Para abrir o Windows pelo virt-viewer com SPICE, execute `winlix start bancada --display spice` ou salve a preferência com `winlix config bancada --display spice`. O pacote Debian instala `virt-viewer`. O Winlix continua usando KVM quando disponível; SPICE melhora a visualização, mas não substitui a aceleração da CPU. Recursos como redimensionamento automático da resolução dependem dos drivers e do agente SPICE instalados no Windows.
+
+Para abrir em tela cheia e ajustar a resolução à janela, use `winlix config pronto-windows --display spice --fullscreen` e depois `winlix restart pronto-windows`. O Winlix abre `remote-viewer` com ajuste automático. Baixe as SPICE Guest Tools do [projeto SPICE](https://www.spice-space.org/download.html), copie o instalador para a pasta de `winlix share pronto-windows` e reinicie a VM. No Windows, abra o CD **Winlix**, execute o instalador como administrador e reinicie o convidado. A imagem pode manter bordas laterais até a instalação do driver QXL e do agente SPICE. Para voltar ao modo janela, use `winlix config pronto-windows --no-fullscreen` e reinicie.
+
+## Terminal e execução remota
+
+O Winlix encaminha a porta 22 da VM para uma porta local acessível apenas no próprio host. Para ativar o OpenSSH Server no Windows, execute `winlix ssh pronto-windows --prepare`, inicie ou reinicie a VM e, no CD **Winlix**, execute `Winlix-Enable-SSH.cmd` como administrador. Essa etapa precisa de rede dentro do Windows para instalar o componente opcional. Use a conta e a senha locais do Windows ao conectar.
+
+```sh
+winlix ssh pronto-windows --user NOME_DO_USUARIO
+winlix exec pronto-windows --user NOME_DO_USUARIO --command 'Get-ComputerInfo | Select-Object CsName'
+winlix exec pronto-windows --user NOME_DO_USUARIO --script ./manutencao.ps1
+```
+
+`exec --command` executa PowerShell; `exec --script` lê um arquivo `.ps1` do host e o envia pela conexão SSH. Por padrão, a porta local é escolhida de forma estável pelo nome da VM. `winlix config pronto-windows --ssh-port 2222` escolhe uma porta própria para os próximos boots. Se não houver rede ou a VM estiver desligada, os comandos recusam a conexão.
 
 Desligue a VM antes de removê-la. `remove` apaga a VM e seus resíduos por padrão:
 
