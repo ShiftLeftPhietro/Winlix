@@ -182,13 +182,15 @@ def rdp_ready(port):
 def rdp_viewer_worker(name):
     config = read_config(name)
     port = rdp_port(name, config)
-    for _ in range(90):
+    for _ in range(3600):
+        if qmp(name, "query-status") is None:
+            return
         if rdp_ready(port):
             os.environ["FREERDP_ASKPASS"] = str(ASSETS / "rdp-askpass.sh")
             run_rdp(name, config, port=port, windowed=not config["fullscreen"])
             return
         time.sleep(2)
-    raise WinlixError(f"RDP não respondeu em {name}. Confira o serviço Windows e a regra de firewall.")
+    raise WinlixError(f"RDP não respondeu em {name} após 2 horas. Confira o serviço Windows e a regra de firewall.")
 
 
 def open_rdp_viewer(name, folder):
@@ -197,6 +199,7 @@ def open_rdp_viewer(name, folder):
         with (folder / "viewer.log").open("ab") as output:
             subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
                              stderr=subprocess.STDOUT, start_new_session=True)
+        print(f"O RDP de {name} abrirá quando o Windows concluir a inicialização.", flush=True)
     except OSError as error:
         print(f"Não foi possível abrir RDP: {error}. A VM permanece ativa.")
 

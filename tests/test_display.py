@@ -17,6 +17,16 @@ spec.loader.exec_module(winlix)
 
 
 class DisplayTests(unittest.TestCase):
+    def test_rdp_viewer_waits_through_a_long_windows_update(self):
+        with patch.object(winlix, "read_config", return_value={"rdp_port": 43415,
+                                                               "fullscreen": True}), patch.object(
+            winlix, "qmp", return_value={"running": True}
+        ), patch.object(winlix, "rdp_ready", side_effect=[False] * 91 + [True]), patch.object(
+            winlix.time, "sleep"
+        ), patch.object(winlix, "run_rdp") as viewer:
+            winlix.rdp_viewer_worker("demo")
+        viewer.assert_called_once()
+
     def test_rdp_mode_starts_vm_headless_and_opens_viewer(self):
         with tempfile.TemporaryDirectory() as temporary:
             data = Path(temporary) / "winlix"

@@ -9,7 +9,7 @@ O Winlix executa máquinas virtuais Windows no Linux com QEMU e é voltado à op
 Baixe o pacote Debian e instale com o APT para resolver as dependências.
 
 ```sh
-sudo apt install ./winlix_0.5.7_amd64.deb
+sudo apt install ./winlix_0.5.8_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -79,7 +79,7 @@ Para abrir o Windows pelo virt-viewer com SPICE, execute `winlix start bancada -
 
 Para abrir em tela cheia, use `winlix config pronto-windows --display spice --fullscreen` e depois `winlix restart pronto-windows`. O Winlix abre `remote-viewer`; o adaptador de vídeo padrão é VGA (`video = "std"`), que permite iniciar o Windows antes de instalar drivers adicionais. Baixe as SPICE Guest Tools do [projeto SPICE](https://www.spice-space.org/download.html), copie o instalador para a pasta de `winlix share pronto-windows` e reinicie a VM. No Windows, abra o CD **Winlix**, execute o instalador como administrador e reinicie o convidado. Para testar o driver QXL e o ajuste automático da resolução, use `winlix restart pronto-windows --display spice --video qxl --fullscreen`. Se QXL não exibir o Windows, reinicie com `--video std`; a imagem pode manter bordas laterais nesse modo. Para voltar à janela, use `winlix config pronto-windows --no-fullscreen` e reinicie.
 
-Para usar a resolução dinâmica do Windows por RDP, instale `freerdp-x11` e `zenity` no host, execute `winlix rdp pronto-windows --prepare` e abra `Winlix-Enable-RDP.cmd` como administrador no CD **Winlix** da VM. Salve `winlix config pronto-windows --display rdp --fullscreen --windows-user admin`. A partir daí, **`winlix start pronto-windows` inicia a VM e abre a sessão RDP automaticamente**, com a senha solicitada em uma janela local quando o Windows estiver pronto. O cliente ajusta a escala quando o GNOME usa XWayland; `winlix rdp pronto-windows --scale 200` permite reconectar e definir a escala manualmente. A porta 3389 da VM é encaminhada somente para `127.0.0.1` no host. O acesso exige a senha da conta Windows e mantém a autenticação em nível de rede ativada.
+Para usar a resolução dinâmica do Windows por RDP, instale `freerdp-x11` e `zenity` no host, execute `winlix rdp pronto-windows --prepare` e abra `Winlix-Enable-RDP.cmd` como administrador no CD **Winlix** da VM. Salve `winlix config pronto-windows --display rdp --fullscreen --windows-user admin`. A partir daí, **`winlix start pronto-windows` inicia a VM e abre a sessão RDP automaticamente**, com a senha solicitada em uma janela local quando o Windows estiver pronto. Se o Windows estiver aplicando atualizações, o visualizador aguarda até duas horas e a VM continua ligada. O cliente ajusta a escala quando o GNOME usa XWayland; `winlix rdp pronto-windows --scale 200` permite reconectar e definir a escala manualmente. A porta 3389 da VM é encaminhada somente para `127.0.0.1` no host. O acesso exige a senha da conta Windows e mantém a autenticação em nível de rede ativada.
 
 ## Terminal e execução remota
 
