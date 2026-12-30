@@ -14,7 +14,7 @@ MODULES = (
     "loop", "sr_mod", "cdrom", "isofs", "nls_cp437", "nls_iso8859-1",
     "virtio_pci", "virtio_blk", "virtio_scsi", "ahci", "ata_piix", "sd_mod",
     "nvme", "xhci_pci", "ehci_pci", "usb_storage", "uas", "usbhid",
-    "ext4", "btrfs", "xfs", "vfat", "fat", "fuse", "dm_mod",
+    "ext4", "btrfs", "xfs", "vfat", "fat", "exfat", "ntfs3", "fuse", "dm_mod",
 )
 
 INIT = r'''#!/bin/sh
@@ -206,6 +206,7 @@ def export_iso(name, output, folder, locked, qmp):
             )
             compressed = stage / "windows.qcow2"
             _run("qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", "-c", disk, compressed)
+            _run("qemu-img", "check", "-f", "qcow2", compressed)
             (payload / "disk.sha256").write_text(_sha256(compressed) + "\n")
             _run("split", "-b", "1900m", "-d", "-a", "3", compressed, payload / "disk.part-")
             compressed.unlink()

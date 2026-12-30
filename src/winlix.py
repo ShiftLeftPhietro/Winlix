@@ -79,9 +79,39 @@ def read_config(name, overrides=None):
         raise WinlixError("usb_devices deve ser uma lista de IDs VID:PID hexadecimais.")
     if config["acceleration"] not in ("auto", "kvm", "tcg"):
         raise WinlixError("acceleration deve ser auto, kvm ou tcg.")
-    if config["display"] not in ("gtk", "none"):
-        raise WinlixError("display deve ser gtk ou none.")
+    if config["display"] not in ("gtk", "spice", "none"):
+        raise WinlixError("display deve ser gtk, spice ou none.")
     return config
+
+
+def set_vm_setting(name, key, value):
+    """Persist a top-level VM setting without disturbing other VM settings."""
+    path = USER_CONFIG / "vms" / f"{name}.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    original = path.read_text() if path.exists() else ""
+    setting = f"{key} = {value}"
+    if re.search(rf"(?m)^\s*{key}\s*=", original):
+        updated = re.sub(rf"(?m)^\s*{key}\s*=.*$", setting, original, count=1)
+    else:
+        section = re.search(r"(?m)^\s*\[", original)
+        if section:
+            updated = original[:section.start()].rstrip() + "\n" + setting + "\n\n" + original[section.start():]
+        else:
+            updated = original.rstrip() + ("\n" if original.strip() else "") + setting + "\n"
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=f".{name}-",
+                                     delete=False) as output:
+        temporary = Path(output.name)
+        output.write(updated)
+    try:
+        temporary.chmod(0o600)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def set_vm_network(name, enabled):
+    set_vm_setting(name, "network", "true" if enabled else "false")
+    print(f"Rede de {name}: {'ligada' if enabled else 'desligada'}.")
 
 
 def directory(name):
@@ -298,6 +328,65 @@ def list_vms(active_only=False):
               else "Nenhuma VM do Winlix criada para este usuário.")
 
 
+def doctor_vm(name):
+    folder = directory(name)
+    disk = folder / "windows.qcow2"
+    if not disk.is_file():
+        raise WinlixError(f"VM inexistente ou sem disco: {name}.")
+    config = read_config(name)
+    profile = saved_image_profile(folder)
+    apply_image_requirements(config, profile)
+    problems = []
+
+    def report(label, good, advice):
+        print(f"{'OK' if good else 'FALHA'}  {label}" + (f" — {advice}" if not good else ""))
+        if not good:
+            problems.append(label)
+
+    for command in ("qemu-system-x86_64", "qemu-img"):
+        report(command, shutil.which(command) is not None, f"instale o pacote que fornece {command}")
+    if config["display"] == "spice":
+        report("virt-viewer", shutil.which("remote-viewer") is not None,
+               "instale virt-viewer para abrir a janela SPICE")
+    kvm = Path("/dev/kvm")
+    usable_kvm = kvm.exists() and os.access(kvm, os.R_OK | os.W_OK)
+    if config["acceleration"] == "kvm":
+        report("KVM exigido", usable_kvm, "verifique /dev/kvm e a participação no grupo kvm")
+    elif config["acceleration"] == "auto" and not usable_kvm:
+        print("AVISO  sem KVM: a VM usará TCG, que é mais lento; verifique /dev/kvm")
+    print(f"Aceleração prevista: {'KVM' if usable_kvm and config['acceleration'] != 'tcg' else 'TCG'}")
+    free_gib = shutil.disk_usage(folder).free / 1024**3
+    report(f"espaço livre: {free_gib:.1f} GiB", free_gib >= 2,
+           "libere pelo menos 2 GiB no filesystem da VM")
+    if shutil.which("qemu-img"):
+        try:
+            capacity = disk_size(disk) / 1024**3
+            minimum = profile["requirements"]["disk_gib"] if profile else config["disk_gib"]
+            report(f"disco virtual: {capacity:.1f} GiB", capacity >= minimum,
+                   f"o perfil requer {minimum} GiB")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            report("formato do disco", False, "qemu-img não conseguiu ler o QCOW2")
+    print(f"Perfil: {profile['name'] if profile else 'sem perfil de imagem'}")
+    print(f"Rede da VM: {'ligada' if config['network'] else 'desligada'}")
+    for identifier in config["usb_devices"]:
+        vendor, product = identifier.lower().split(":")
+        found = []
+        for device in Path("/sys/bus/usb/devices").glob("*"):
+            try:
+                if (device / "idVendor").read_text().strip().lower() != vendor or \
+                        (device / "idProduct").read_text().strip().lower() != product:
+                    continue
+                bus = int((device / "busnum").read_text())
+                number = int((device / "devnum").read_text())
+                found.append(Path(f"/dev/bus/usb/{bus:03d}/{number:03d}"))
+            except (OSError, ValueError):
+                continue
+        report(f"USB {identifier}", bool(found) and any(os.access(path, os.R_OK | os.W_OK) for path in found),
+               "conecte o dispositivo e confira as permissões USB")
+    print(f"Diagnóstico: {len(problems)} problema(s).")
+    return not problems
+
+
 def stop_vm(name, force, timeout):
     if not directory(name).is_dir():
         print(f"{name} já está desligada.")
@@ -373,6 +462,83 @@ def import_disk(name, input_path, profile=None):
                 disk.unlink()
                 raise
     print(f"Disco importado. Inicie com winlix start {name}.")
+
+
+def removal_targets(name, delete_volume):
+    folder = directory(name)
+    removed = DATA / "removed"
+    archives = sorted(path for path in removed.glob(f"{name}-*")
+                      if path.is_dir() and not path.is_symlink()
+                      and re.fullmatch(rf"{re.escape(name)}-[a-z0-9_]{{8}}", path.name))
+    user_config = USER_CONFIG / "vms" / f"{name}.toml"
+    aliases = [path for path in (DATA / "aliases").glob("*")
+               if path.is_symlink() and os.readlink(path) == name]
+    runtime_socket = monitor_path(name)
+    lock_file = DATA / "locks" / f"{name}.lock"
+    paths = [*( [folder] if folder.is_dir() else []),
+             *(archives if delete_volume else []), *aliases]
+    paths += [path for path in (user_config, runtime_socket, lock_file) if path.exists()]
+    return paths
+
+
+def path_bytes(path):
+    if path.is_symlink():
+        return 0
+    if path.is_file():
+        return path.stat().st_size
+    total = 0
+    for root, _, files in os.walk(path, followlinks=False):
+        for filename in files:
+            entry = Path(root) / filename
+            if not entry.is_symlink():
+                total += entry.stat().st_size
+    return total
+
+
+def preview_remove(selector, delete_volume):
+    name = resolve_vm(selector)
+    paths = removal_targets(name, delete_volume)
+    if not paths:
+        raise WinlixError(f"VM inexistente: {name}.")
+    if qmp(name, "query-status") is not None:
+        raise WinlixError(f"Desligue {name} antes de removê-la.")
+    print(f"Remoção prevista de {name}:")
+    for path in paths:
+        print(f"  {path} ({path_bytes(path)} bytes)")
+    if not delete_volume:
+        print("O disco será movido para winlix/removed.")
+
+
+def scan_cleanup():
+    print("Resíduos encontrados (nenhum arquivo foi apagado):")
+    count = 0
+    for path in sorted((DATA / "vms").glob("*")):
+        if path.is_dir() and not path.is_symlink() and not (path / "windows.qcow2").is_file():
+            print(f"  pasta de VM sem disco: {path} ({path_bytes(path)} bytes)")
+            count += 1
+    for path in sorted((DATA / "removed").glob("*")):
+        if path.is_dir() and not path.is_symlink():
+            print(f"  arquivo de VM removida: {path} ({path_bytes(path)} bytes)")
+            count += 1
+    for path in sorted((DATA / "aliases").glob("*")):
+        if path.is_symlink() and not (directory(os.readlink(path))).is_dir():
+            print(f"  apelido órfão: {path}")
+            count += 1
+    for path in sorted((DATA / "locks").glob("*.lock")):
+        if not directory(path.stem).exists():
+            print(f"  lock sem VM: {path}")
+            count += 1
+    for path in sorted((USER_CONFIG / "vms").glob("*.toml")):
+        if not directory(path.stem).exists():
+            print(f"  configuração sem VM: {path}")
+            count += 1
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or "") / "winlix" if os.environ.get("XDG_RUNTIME_DIR") else None
+    if runtime is not None:
+        for path in sorted(runtime.glob("*.sock")):
+            if not directory(path.stem).exists():
+                print(f"  socket sem VM: {path}")
+                count += 1
+    print(f"Total: {count} resíduo(s).")
 
 
 def remove_vm(selector, delete_volume):
@@ -518,12 +684,16 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, pro
             raise WinlixError("KVM indisponível para este usuário em /dev/kvm.")
         if acceleration == "auto":
             acceleration = "kvm" if kvm_available else "tcg"
+        if config["display"] == "spice" and shutil.which("remote-viewer") is None:
+            raise WinlixError("Instale virt-viewer para usar --display spice.")
+        display = "spice-app" if config["display"] == "spice" else config["display"]
         args = [
             "qemu-system-x86_64", "-name", f"winlix-{name}",
             "-machine", f"q35,accel={acceleration}",
             "-cpu", "host" if acceleration == "kvm" else "max",
             "-m", str(config["ram_mib"]), "-smp", str(config["cpus"]),
-            "-rtc", "base=localtime", "-display", config["display"], "-vga", "std",
+            "-rtc", "base=localtime", "-display", display,
+            "-vga", "qxl" if config["display"] == "spice" else "std",
             "-qmp", f"unix:{qemu_value(monitor)},server=on,wait=off",
             "-pidfile", str(pid_file), "-device", "qemu-xhci,id=xhci",
             "-device", "usb-tablet,bus=xhci.0",
@@ -531,6 +701,9 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, pro
             "-drive", f"file={qemu_value(disk)},if=none,id=hd,format=qcow2,discard=unmap",
             "-device", "ide-hd,drive=hd,bus=ide.0,bootindex=1",
         ]
+        if config["display"] == "spice":
+            args += ["-device", "virtio-serial-pci", "-chardev", "spicevmc,id=vdagent,name=vdagent",
+                     "-device", "virtserialport,chardev=vdagent,name=com.redhat.spice.0"]
         splash = folder / "boot.bmp"
         if splash.is_file():
             args += ["-boot", f"menu=on,splash={qemu_value(splash)},splash-time=2500"]
@@ -581,7 +754,7 @@ def add_vm_options(parser):
     parser.add_argument("--cpus", type=int, help="quantidade de vCPUs para esta execução")
     parser.add_argument("--disk-gib", type=int, help="tamanho do disco em GiB, com alteração persistente")
     parser.add_argument("--network", action=argparse.BooleanOptionalAction, help="habilitar ou desabilitar a rede")
-    parser.add_argument("--display", choices=("gtk", "none"), help="tipo de exibição")
+    parser.add_argument("--display", choices=("gtk", "spice", "none"), help="janela GTK, SPICE ou sem janela")
     parser.add_argument("--acceleration", choices=("auto", "kvm", "tcg"), help="aceleração do QEMU")
 
 
@@ -623,6 +796,12 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     add_vm_options(start)
     configuration = commands.add_parser("config", help="mostrar a configuração efetiva da VM")
     configuration.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
+    configuration.add_argument("--network", action=argparse.BooleanOptionalAction,
+                               help="salvar rede ligada ou desligada para os próximos boots")
+    configuration.add_argument("--display", choices=("gtk", "spice", "none"),
+                               help="salvar o visualizador para os próximos boots")
+    doctor = commands.add_parser("doctor", help="verificar KVM, QEMU, disco, rede, perfil e USB da VM")
+    doctor.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     alias = commands.add_parser("alias", help="dar um apelido a uma VM com disco instalado")
     alias.add_argument("label", type=valid_name, help="novo apelido")
     alias.add_argument("target", nargs="?", type=valid_name, help="nome da VM")
@@ -637,9 +816,12 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     importer.add_argument("--image-profile", help="perfil JSON de requisitos da imagem")
     remove = commands.add_parser("remove", help="apagar completamente uma VM desligada e seus resíduos")
     remove.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
+    remove.add_argument("--dry-run", action="store_true", help="mostrar exatamente os caminhos antes de apagar")
     removal = remove.add_mutually_exclusive_group()
     removal.add_argument("--keep-volume", action="store_true", help="manter o disco para futura importação")
     removal.add_argument("--delete-volume", action="store_true", help="apagar tudo (comportamento padrão)")
+    cleanup = commands.add_parser("cleanup", help="inspecionar arquivos residuais do Winlix")
+    cleanup.add_argument("--scan", action="store_true", help="listar resíduos sem apagar nada")
     update = commands.add_parser("update", help="consultar e instalar a versão mais recente do Winlix")
     update.add_argument("--check", action="store_true", help="consultar sem instalar")
     share = commands.add_parser("share", help="criar e mostrar a pasta do CD compartilhado")
@@ -709,11 +891,23 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     if arguments.action in ("list", "ps"):
         list_vms(active_only=arguments.action == "ps")
         return
+    if arguments.action == "cleanup":
+        if not arguments.scan:
+            parser.error("Use winlix cleanup --scan.")
+        scan_cleanup()
+        return
+    if arguments.action == "doctor":
+        if not doctor_vm(resolve_vm(selector)):
+            sys.exit(1)
+        return
     if arguments.action in ("alias", "unalias"):
         manage_alias(arguments.label, selector, remove=arguments.action == "unalias")
         return
     if arguments.action == "remove":
-        remove_vm(selector, not arguments.keep_volume)
+        if arguments.dry_run:
+            preview_remove(selector, not arguments.keep_volume)
+        else:
+            remove_vm(selector, not arguments.keep_volume)
         return
     if arguments.action == "update":
         load_module("updater").update(version_file.read_text().strip(), arguments.check)
@@ -752,6 +946,15 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
         }
         config = read_config(name, overrides)
         if arguments.action == "config":
+            if arguments.network is not None or arguments.display is not None:
+                if not (directory(name) / "windows.qcow2").is_file():
+                    raise WinlixError(f"VM inexistente ou sem disco: {name}.")
+                if arguments.network is not None:
+                    set_vm_network(name, arguments.network)
+                if arguments.display is not None:
+                    set_vm_setting(name, "display", json.dumps(arguments.display))
+                    print(f"Visualizador de {name}: {arguments.display}.")
+                config = read_config(name)
             profile = saved_image_profile(directory(name))
             apply_image_requirements(config, profile)
             print(json.dumps({"vm": name, "sources": [str(path) for path in config_paths(name) if path.is_file()],

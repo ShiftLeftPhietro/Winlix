@@ -7,7 +7,7 @@ O Winlix cria e administra VMs Windows com QEMU para cada usuário. Este guia us
 Baixe o Debian em [Winlix Releases](https://github.com/ShiftLeftPhietro/Winlix/releases). Na pasta do download, execute:
 
 ```sh
-sudo apt install ./winlix_0.5.1_amd64.deb
+sudo apt install ./winlix_0.5.2_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -17,6 +17,10 @@ Reserve RAM e espaço livre para o Windows e para as cópias de importação e e
 ## Configuração
 
 Use `winlix config bancada` para consultar fontes, parâmetros e perfil efetivos. O Winlix lê os padrões do pacote e depois a configuração do sistema em /etc/winlix. Em seguida, lê a do usuário em ~/.config/winlix (ou no XDG_CONFIG_HOME). Em cada diretório, a ordem é winlix.toml, conf.d/*.toml em ordem alfabética e vms/NOME.toml. Opções da linha de comando substituem esses valores na execução.
+
+Para manter a VM sem rede durante a primeira configuração do Windows, execute `winlix config bancada --no-network`. Depois de criar a conta local, desligue a VM e execute `winlix config bancada --network`. O ajuste fica salvo na configuração dessa VM.
+
+Para usar o virt-viewer, execute `winlix start bancada --display spice`. `winlix config bancada --display spice` mantém essa escolha nos próximos boots. O pacote Debian inclui a dependência `virt-viewer`; uma instalação pelo código exige `sudo apt install virt-viewer`. O redimensionamento automático da área de trabalho requer drivers e o agente SPICE dentro do Windows. O ganho principal de velocidade do sistema vem do KVM, indicado por `winlix doctor bancada`.
 
 Para configurar uma bancada, crie ~/.config/winlix/vms/bancada.toml com:
 
@@ -75,6 +79,9 @@ A exportação precisa de uma VM desligada e de um destino novo. A ISO inicializ
 
 ```sh
 winlix remove bancada
+winlix remove bancada --dry-run
+winlix cleanup --scan
+winlix doctor bancada
 winlix update --check
 winlix update
 ```

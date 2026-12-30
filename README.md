@@ -9,7 +9,7 @@ O Winlix executa máquinas virtuais Windows no Linux com QEMU e é voltado à op
 Baixe o pacote Debian e instale com o APT para resolver as dependências.
 
 ```sh
-sudo apt install ./winlix_0.5.1_amd64.deb
+sudo apt install ./winlix_0.5.2_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -17,7 +17,7 @@ winlix --help
 Se estiver instalando a partir do código, use os comandos abaixo. O executável vai para `/usr/local/bin/winlix`. O pacote Debian usa `/usr/bin/winlix`. Os dois métodos usam `/etc/winlix/winlix.toml`.
 
 ```sh
-sudo apt install python3 qemu-system-x86 qemu-system-gui qemu-utils genisoimage curl grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools busybox-static cpio kmod zstd
+sudo apt install python3 qemu-system-x86 qemu-system-gui qemu-utils virt-viewer genisoimage curl grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools busybox-static cpio kmod zstd
 sudo ./packaging/install.sh
 ```
 
@@ -69,15 +69,23 @@ winlix config bancada
 
 RAM, vCPUs, exibição, rede e aceleração escolhidas na linha de comando valem para a execução atual. Use `--no-network` para iniciar sem rede. `--disk-gib` em `start` amplia o volume de forma persistente. O comando recusa reduzir o disco. Se o Windows continuar mostrando o tamanho antigo da partição, amplie-a pelo Gerenciamento de Disco.
 
+`winlix config bancada --no-network` salva a rede desligada para os próximos boots; `winlix config bancada --network` a religa. `winlix doctor bancada` verifica QEMU, KVM, espaço, disco, perfil, rede e os dispositivos USB configurados.
+
+Para abrir o Windows pelo virt-viewer com SPICE, execute `winlix start bancada --display spice` ou salve a preferência com `winlix config bancada --display spice`. O pacote Debian instala `virt-viewer`. O Winlix continua usando KVM quando disponível; SPICE melhora a visualização, mas não substitui a aceleração da CPU. Recursos como redimensionamento automático da resolução dependem dos drivers e do agente SPICE instalados no Windows.
+
 Desligue a VM antes de removê-la. `remove` apaga a VM e seus resíduos por padrão:
 
 ```sh
 winlix remove bancada
+winlix remove bancada --dry-run
+winlix cleanup --scan
 winlix remove outra-vm --keep-volume
 winlix import recuperada /caminho/do/disco-mantido/windows.qcow2
 ```
 
 A remoção padrão apaga o disco, os arquivos da VM, seus apelidos, sua configuração de usuário, o socket, o lock e os arquivos de remoções anteriores da mesma VM em `removed/`. `--delete-volume` continua aceito como forma explícita do mesmo comportamento. `--keep-volume` preserva **somente** o disco em `removed/` e mostra seu caminho; todos os demais arquivos da VM são apagados. Para limpar um disco anteriormente preservado, execute `winlix remove NOME --delete-volume` novamente. Configurações globais em `/etc/winlix/` e ISOs exportadas fora da pasta da VM não são apagadas. A importação faz uma cópia, preservando o arquivo de origem.
+
+`--dry-run` lista os caminhos que serão removidos e o espaço ocupado, sem apagar arquivos. `cleanup --scan` mostra arquivos de remoções anteriores, locks, configurações e apelidos sem VM, sem removê-los.
 
 ## Scania R560 e exportação
 

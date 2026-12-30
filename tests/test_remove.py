@@ -97,6 +97,28 @@ class RemoveTests(unittest.TestCase):
         self.assertFalse(vm.exists())
         self.assertFalse((self.config / "vms/demo.toml").exists())
 
+    def test_preview_and_cleanup_scan_are_read_only(self):
+        vm = self.fixture()
+        old = self.data / "removed/demo-abcdefgh"
+        old.mkdir(parents=True)
+        (old / "windows.qcow2").write_bytes(b"old")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            winlix.preview_remove("demo", True)
+            winlix.scan_cleanup()
+        self.assertIn(str(vm), output.getvalue())
+        self.assertIn(str(old), output.getvalue())
+        self.assertTrue((vm / "windows.qcow2").exists())
+        self.assertTrue((old / "windows.qcow2").exists())
+
+    def test_network_setting_preserves_other_vm_options(self):
+        self.fixture()
+        path = self.config / "vms/demo.toml"
+        with contextlib.redirect_stdout(io.StringIO()):
+            winlix.set_vm_network("demo", False)
+            winlix.set_vm_network("demo", True)
+            winlix.set_vm_setting("demo", "display", '"spice"')
+        self.assertEqual(path.read_text(), "cpus = 2\nnetwork = true\ndisplay = \"spice\"\n")
+
 
 if __name__ == "__main__":
     unittest.main()
