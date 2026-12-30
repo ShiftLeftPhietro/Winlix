@@ -187,8 +187,16 @@ def rdp_viewer_worker(name):
             return
         if rdp_ready(port):
             os.environ["FREERDP_ASKPASS"] = str(ASSETS / "rdp-askpass.sh")
-            run_rdp(name, config, port=port, windowed=not config["fullscreen"])
-            return
+            try:
+                run_rdp(name, config, port=port, windowed=not config["fullscreen"])
+                return
+            except subprocess.CalledProcessError:
+                time.sleep(5)
+                if qmp(name, "query-status") is None:
+                    return
+                if rdp_ready(port):
+                    raise
+                print(f"RDP de {name} desconectou durante a reinicialização do Windows; aguardando reconexão.", flush=True)
         time.sleep(2)
     raise WinlixError(f"RDP não respondeu em {name} após 2 horas. Confira o serviço Windows e a regra de firewall.")
 
