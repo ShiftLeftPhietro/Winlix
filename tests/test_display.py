@@ -17,6 +17,37 @@ spec.loader.exec_module(winlix)
 
 
 class DisplayTests(unittest.TestCase):
+    def test_rdp_mode_starts_vm_headless_and_opens_viewer(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            data = Path(temporary) / "winlix"
+            folder = data / "vms/demo"
+            folder.mkdir(parents=True)
+            (folder / "windows.qcow2").write_bytes(b"qcow2")
+            with patch.object(winlix, "USER_CONFIG", Path(temporary) / "config"), patch.object(
+                winlix, "CONFIG", Path(temporary) / "system"
+            ):
+                config = winlix.read_config("demo", {"display": "rdp", "fullscreen": True,
+                                                       "acceleration": "tcg", "usb_devices": []})
+
+            class Process:
+                pid = 123
+
+                def poll(self):
+                    return None
+
+            with patch.dict(os.environ, {"XDG_RUNTIME_DIR": temporary}), patch.object(
+                winlix, "DATA", data
+            ), patch.object(winlix, "qmp", side_effect=[None, {"running": True}]), patch.object(
+                winlix.shutil, "which", return_value="/usr/bin/xfreerdp"
+            ), patch.object(winlix.subprocess, "Popen", return_value=Process()) as launch, patch.object(
+                winlix, "open_rdp_viewer"
+            ) as viewer, contextlib.redirect_stdout(io.StringIO()):
+                winlix.launch("demo", config, None)
+            arguments = launch.call_args.args[0]
+            self.assertEqual(arguments[arguments.index("-display") + 1], "none")
+            self.assertIn("-:3389", arguments[arguments.index("-nic") + 1])
+            viewer.assert_called_once_with("demo", folder)
+
     def test_spice_uses_spice_app_and_requires_viewer(self):
         with tempfile.TemporaryDirectory() as temporary:
             data = Path(temporary) / "winlix"

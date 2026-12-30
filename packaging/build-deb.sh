@@ -13,7 +13,7 @@ Version: $version
 Architecture: amd64
 Maintainer: ShiftLeftPhietro <369164748+ShiftLeftPhietro@users.noreply.github.com>
 Depends: python3 (>= 3.11), qemu-system-x86, qemu-system-gui, qemu-utils, virt-viewer, openssh-client, genisoimage, curl, grub-common, grub-pc-bin, grub-efi-amd64-bin, xorriso, mtools, busybox-static, cpio, kmod, zstd
-Recommends: freerdp-x11
+Recommends: freerdp-x11, zenity
 Description: Gestor de VMs Windows com passagem de USB para ClearPath
 CONTROL
 cat > "$stage/DEBIAN/conffiles" <<'CONFFILES'

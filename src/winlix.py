@@ -83,14 +83,16 @@ def read_config(name, overrides=None):
         raise WinlixError("usb_devices deve ser uma lista de IDs VID:PID hexadecimais.")
     if config["acceleration"] not in ("auto", "kvm", "tcg"):
         raise WinlixError("acceleration deve ser auto, kvm ou tcg.")
-    if config["display"] not in ("gtk", "spice", "none"):
-        raise WinlixError("display deve ser gtk, spice ou none.")
+    if config["display"] not in ("gtk", "spice", "rdp", "none"):
+        raise WinlixError("display deve ser gtk, spice, rdp ou none.")
     if config["video"] not in ("std", "qxl"):
         raise WinlixError("video deve ser std ou qxl.")
     if config["video"] == "qxl" and config["display"] != "spice":
         raise WinlixError("video qxl exige display spice.")
     if config["fullscreen"] and config["display"] == "none":
-        raise WinlixError("fullscreen exige display gtk ou spice.")
+        raise WinlixError("fullscreen exige display gtk, spice ou rdp.")
+    if config["display"] == "rdp" and not config["network"]:
+        raise WinlixError("display rdp exige rede ligada na VM.")
     if type(config["ssh_port"]) is not int or not 0 <= config["ssh_port"] <= 65535:
         raise WinlixError("ssh_port deve estar entre 0 e 65535 (0 escolhe automaticamente).")
     if type(config["rdp_port"]) is not int or not 0 <= config["rdp_port"] <= 65535:
@@ -164,6 +166,39 @@ def run_rdp(name, config, user=None, port=None, scale=None, windowed=False):
     command.append("/size:80%" if windowed else "/f")
     print(f"RDP de {name}: escala {scale}% · porta local {port}.", flush=True)
     subprocess.run(command, check=True)
+
+
+def rdp_ready(port):
+    request = bytes.fromhex("030000130ee000000000000100080003000000")
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as connection:
+            connection.settimeout(2)
+            connection.sendall(request)
+            return connection.recv(4).startswith(b"\x03\x00")
+    except OSError:
+        return False
+
+
+def rdp_viewer_worker(name):
+    config = read_config(name)
+    port = rdp_port(name, config)
+    for _ in range(90):
+        if rdp_ready(port):
+            os.environ["FREERDP_ASKPASS"] = str(ASSETS / "rdp-askpass.sh")
+            run_rdp(name, config, port=port, windowed=not config["fullscreen"])
+            return
+        time.sleep(2)
+    raise WinlixError(f"RDP não respondeu em {name}. Confira o serviço Windows e a regra de firewall.")
+
+
+def open_rdp_viewer(name, folder):
+    command = [sys.executable, "-I", str(ASSETS / "winlix.py"), "_rdp-viewer", name]
+    try:
+        with (folder / "viewer.log").open("ab") as output:
+            subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as error:
+        print(f"Não foi possível abrir RDP: {error}. A VM permanece ativa.")
 
 
 def prepare_ssh(name):
@@ -520,6 +555,11 @@ def doctor_vm(name):
     if config["display"] == "spice":
         report("virt-viewer", shutil.which("remote-viewer") is not None,
                "instale virt-viewer para abrir a janela SPICE")
+    if config["display"] == "rdp":
+        report("FreeRDP", bool(shutil.which("xfreerdp") or shutil.which("xfreerdp3")),
+               "instale freerdp-x11 para a visualização dinâmica")
+        report("zenity", shutil.which("zenity") is not None,
+               "instale zenity para informar a senha do Windows")
     kvm = Path("/dev/kvm")
     usable_kvm = kvm.exists() and os.access(kvm, os.R_OK | os.W_OK)
     if config["acceleration"] == "kvm":
@@ -888,8 +928,13 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, pro
             acceleration = "kvm" if kvm_available else "tcg"
         if config["display"] == "spice" and shutil.which("remote-viewer") is None:
             raise WinlixError("Instale virt-viewer para usar --display spice.")
+        if config["display"] == "rdp" and not (shutil.which("xfreerdp") or shutil.which("xfreerdp3")):
+            raise WinlixError("Instale freerdp-x11 para usar --display rdp.")
+        if config["display"] == "rdp" and shutil.which("zenity") is None:
+            raise WinlixError("Instale zenity para solicitar a senha da sessão RDP.")
         display = ("none" if full_spice else "spice-app") if config["display"] == "spice" else (
-            "gtk,full-screen=on" if config["display"] == "gtk" and config["fullscreen"] else config["display"]
+            "gtk,full-screen=on" if config["display"] == "gtk" and config["fullscreen"] else (
+                "none" if config["display"] == "rdp" else config["display"])
         )
         nic = (f"user,model=e1000e,hostfwd=tcp:127.0.0.1:{ssh_port(name, config)}-:22,"
                f"hostfwd=tcp:127.0.0.1:{rdp_port(name, config)}-:3389"
@@ -949,6 +994,8 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, pro
                         print(f"{name} iniciada (PID {process.pid}, {acceleration.upper()}).")
                         if full_spice:
                             open_viewer(name, spice_socket, folder)
+                        if config["display"] == "rdp":
+                            open_rdp_viewer(name, folder)
                         return
                     time.sleep(0.1)
                 raise WinlixError(f"O QEMU não confirmou a inicialização. Consulte {log}.")
@@ -967,7 +1014,7 @@ def add_vm_options(parser):
     parser.add_argument("--cpus", type=int, help="quantidade de vCPUs para esta execução")
     parser.add_argument("--disk-gib", type=int, help="tamanho do disco em GiB, com alteração persistente")
     parser.add_argument("--network", action=argparse.BooleanOptionalAction, help="habilitar ou desabilitar a rede")
-    parser.add_argument("--display", choices=("gtk", "spice", "none"), help="janela GTK, SPICE ou sem janela")
+    parser.add_argument("--display", choices=("gtk", "spice", "rdp", "none"), help="janela GTK, SPICE, RDP ou sem janela")
     parser.add_argument("--video", choices=("std", "qxl"), help="adaptador de vídeo da VM")
     parser.add_argument("--fullscreen", action=argparse.BooleanOptionalAction,
                         help="abrir o visualizador em tela cheia")
@@ -1015,8 +1062,9 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     configuration.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     configuration.add_argument("--network", action=argparse.BooleanOptionalAction,
                                help="salvar rede ligada ou desligada para os próximos boots")
-    configuration.add_argument("--display", choices=("gtk", "spice", "none"),
+    configuration.add_argument("--display", choices=("gtk", "spice", "rdp", "none"),
                                help="salvar o visualizador para os próximos boots")
+    configuration.add_argument("--windows-user", help="salvar o nome da conta local do Windows")
     configuration.add_argument("--video", choices=("std", "qxl"),
                                help="salvar o adaptador de vídeo para os próximos boots")
     configuration.add_argument("--fullscreen", action=argparse.BooleanOptionalAction,
@@ -1233,7 +1281,7 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
         if arguments.action == "config":
             if (arguments.network is not None or arguments.display is not None or arguments.video is not None
                     or arguments.fullscreen is not None or arguments.ssh_port is not None
-                    or arguments.rdp_port is not None):
+                    or arguments.rdp_port is not None or arguments.windows_user is not None):
                 if not (directory(name) / "windows.qcow2").is_file():
                     raise WinlixError(f"VM inexistente ou sem disco: {name}.")
                 if arguments.network is not None:
@@ -1257,6 +1305,11 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
                         parser.error("--rdp-port deve estar entre 0 e 65535.")
                     set_vm_setting(name, "rdp_port", str(arguments.rdp_port))
                     print(f"Porta RDP de {name}: {arguments.rdp_port or 'automática'}.")
+                if arguments.windows_user is not None:
+                    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", arguments.windows_user):
+                        parser.error("--windows-user deve ser um nome de conta Windows válido.")
+                    set_vm_setting(name, "windows_user", json.dumps(arguments.windows_user))
+                    print(f"Usuário Windows de {name}: {arguments.windows_user}.")
                 config = read_config(name)
             profile = saved_image_profile(directory(name))
             apply_image_requirements(config, profile)
@@ -1292,6 +1345,10 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
 
 if __name__ == "__main__":
     try:
-        main()
-    except (WinlixError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        if len(sys.argv) == 3 and sys.argv[1] == "_rdp-viewer":
+            rdp_viewer_worker(valid_name(sys.argv[2]))
+        else:
+            main()
+    except (WinlixError, OSError, ValueError, RuntimeError, subprocess.SubprocessError,
+            argparse.ArgumentTypeError) as error:
         sys.exit(f"winlix: {error}")
