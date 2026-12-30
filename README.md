@@ -9,7 +9,7 @@ O Winlix executa máquinas virtuais Windows no Linux com QEMU e é voltado à op
 Baixe o pacote Debian e instale com o APT para resolver as dependências.
 
 ```sh
-sudo apt install ./winlix_0.5.0_amd64.deb
+sudo apt install ./winlix_0.5.1_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -69,15 +69,15 @@ winlix config bancada
 
 RAM, vCPUs, exibição, rede e aceleração escolhidas na linha de comando valem para a execução atual. Use `--no-network` para iniciar sem rede. `--disk-gib` em `start` amplia o volume de forma persistente. O comando recusa reduzir o disco. Se o Windows continuar mostrando o tamanho antigo da partição, amplie-a pelo Gerenciamento de Disco.
 
-Desligue a VM antes de removê-la e escolha o destino do disco explicitamente:
+Desligue a VM antes de removê-la. `remove` apaga a VM e seus resíduos por padrão:
 
 ```sh
-winlix remove bancada --keep-volume
-winlix remove outra-vm --delete-volume
+winlix remove bancada
+winlix remove outra-vm --keep-volume
 winlix import recuperada /caminho/do/disco-mantido/windows.qcow2
 ```
 
-A primeira opção preserva o disco e mostra o caminho. A segunda apaga o disco permanentemente. Os arquivos compartilhados e transferidos ficam arquivados em `removed/`, e os apelidos são removidos. A importação faz uma cópia, preservando o arquivo de origem.
+A remoção padrão apaga o disco, os arquivos da VM, seus apelidos, sua configuração de usuário, o socket, o lock e os arquivos de remoções anteriores da mesma VM em `removed/`. `--delete-volume` continua aceito como forma explícita do mesmo comportamento. `--keep-volume` preserva **somente** o disco em `removed/` e mostra seu caminho; todos os demais arquivos da VM são apagados. Para limpar um disco anteriormente preservado, execute `winlix remove NOME --delete-volume` novamente. Configurações globais em `/etc/winlix/` e ISOs exportadas fora da pasta da VM não são apagadas. A importação faz uma cópia, preservando o arquivo de origem.
 
 ## Scania R560 e exportação
 

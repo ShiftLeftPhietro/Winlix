@@ -379,32 +379,45 @@ def remove_vm(selector, delete_volume):
     with namespace_lock():
         name = resolve_vm(selector)
         folder = directory(name)
+        removed = DATA / "removed"
+        archives = sorted(path for path in removed.glob(f"{name}-*")
+                          if path.is_dir() and not path.is_symlink()
+                          and re.fullmatch(rf"{re.escape(name)}-[a-z0-9_]{{8}}", path.name))
+        user_config = USER_CONFIG / "vms" / f"{name}.toml"
+        aliases = [path for path in (DATA / "aliases").glob("*")
+                   if path.is_symlink() and os.readlink(path) == name]
+        runtime_socket = monitor_path(name)
+        lock_file = DATA / "locks" / f"{name}.lock"
+        if not folder.is_dir() and (not delete_volume or not (
+            archives or user_config.exists() or aliases or runtime_socket.exists() or lock_file.exists()
+        )):
+            raise WinlixError(f"VM inexistente: {name}.")
+        kept_disk = None
         with locked(name):
-            if not folder.is_dir():
-                raise WinlixError(f"VM inexistente: {name}.")
             if qmp(name, "query-status") is not None:
                 raise WinlixError(f"Desligue {name} antes de removê-la.")
-            removed = DATA / "removed"
-            removed.mkdir(exist_ok=True)
-            archive = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=removed))
-            try:
-                folder.rename(archive)
-            except OSError:
-                archive.rmdir()
-                raise
-            disk = archive / "windows.qcow2"
             if delete_volume:
-                try:
-                    disk.unlink(missing_ok=True)
-                except OSError:
-                    archive.rename(folder)
-                    raise
-            for path in (DATA / "aliases").glob("*"):
-                if path.is_symlink() and alias_target(path) == name:
-                    path.unlink()
-    print(f"VM removida: {name}. Arquivos restantes: {archive}")
-    if not delete_volume and disk.is_file():
-        print(f"Volume mantido: {disk}")
+                if folder.is_dir():
+                    shutil.rmtree(folder)
+                for archive in archives:
+                    shutil.rmtree(archive)
+            elif folder.is_dir():
+                disk = folder / "windows.qcow2"
+                if disk.is_file():
+                    removed.mkdir(exist_ok=True)
+                    archive = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=removed))
+                    kept_disk = archive / "windows.qcow2"
+                    disk.rename(kept_disk)
+                shutil.rmtree(folder)
+            for path in aliases:
+                path.unlink()
+            user_config.unlink(missing_ok=True)
+            if runtime_socket != folder / "qmp.sock":
+                runtime_socket.unlink(missing_ok=True)
+        lock_file.unlink(missing_ok=True)
+    print(f"VM removida: {name}.")
+    if kept_disk is not None:
+        print(f"Volume mantido: {kept_disk}")
 
 
 def disk_size(disk):
@@ -591,7 +604,7 @@ Exemplos
   winlix install bancada --ram-mib 6144 --cpus 4
   winlix start oficina --no-network
   winlix export oficina ~/Downloads/oficina.iso
-  winlix remove bancada --keep-volume
+  winlix remove bancada
   winlix update --check
 
 Para ver as opções de um comando, use winlix COMANDO --help.""",
@@ -622,11 +635,11 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     importer.add_argument("target_or_input", help="nome ou apelido da VM; ou origem com --vm legado")
     importer.add_argument("input_path", nargs="?", help="arquivo .qcow2 de origem")
     importer.add_argument("--image-profile", help="perfil JSON de requisitos da imagem")
-    remove = commands.add_parser("remove", help="remover uma VM desligada")
+    remove = commands.add_parser("remove", help="apagar completamente uma VM desligada e seus resíduos")
     remove.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
-    removal = remove.add_mutually_exclusive_group(required=True)
+    removal = remove.add_mutually_exclusive_group()
     removal.add_argument("--keep-volume", action="store_true", help="manter o disco para futura importação")
-    removal.add_argument("--delete-volume", action="store_true", help="apagar o disco permanentemente")
+    removal.add_argument("--delete-volume", action="store_true", help="apagar tudo (comportamento padrão)")
     update = commands.add_parser("update", help="consultar e instalar a versão mais recente do Winlix")
     update.add_argument("--check", action="store_true", help="consultar sem instalar")
     share = commands.add_parser("share", help="criar e mostrar a pasta do CD compartilhado")
@@ -700,7 +713,7 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
         manage_alias(arguments.label, selector, remove=arguments.action == "unalias")
         return
     if arguments.action == "remove":
-        remove_vm(selector, arguments.delete_volume)
+        remove_vm(selector, not arguments.keep_volume)
         return
     if arguments.action == "update":
         load_module("updater").update(version_file.read_text().strip(), arguments.check)

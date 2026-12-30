@@ -7,7 +7,7 @@ O Winlix cria e administra VMs Windows com QEMU para cada usuário. Este guia us
 Baixe o Debian em [Winlix Releases](https://github.com/ShiftLeftPhietro/Winlix/releases). Na pasta do download, execute:
 
 ```sh
-sudo apt install ./winlix_0.5.0_amd64.deb
+sudo apt install ./winlix_0.5.1_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -74,12 +74,12 @@ A exportação precisa de uma VM desligada e de um destino novo. A ISO inicializ
 ## Remover e atualizar
 
 ```sh
-winlix remove bancada --keep-volume
+winlix remove bancada
 winlix update --check
 winlix update
 ```
 
-A remoção informa o caminho do disco preservado. Para apagá-lo, escolha --delete-volume. O atualizador consulta a branch packages e verifica o SHA-256 e os metadados do Debian antes de chamar o APT.
+A remoção padrão apaga o disco, todos os arquivos da VM, sua configuração de usuário, os apelidos e os resíduos de remoções anteriores. Para preservar somente o disco, escolha `--keep-volume`; o caminho será exibido. `--delete-volume` continua disponível para excluir explicitamente, inclusive um volume antes preservado. O atualizador consulta a branch packages e verifica o SHA-256 e os metadados do Debian antes de chamar o APT.
 
 ## Diagnóstico
 
