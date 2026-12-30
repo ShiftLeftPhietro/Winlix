@@ -4,12 +4,12 @@ O Winlix executa máquinas virtuais Windows no Linux com QEMU e é voltado à op
 
 ## Instalação no Ubuntu 24.04 (x86-64)
 
-[Baixar pacote Debian](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix_0.4.0_amd64.deb) · [Baixar frontend Flatpak](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix.flatpak)
+[Baixar pacote Debian](https://github.com/ShiftLeftPhietro/Winlix/releases) · [Baixar frontend Flatpak](https://github.com/ShiftLeftPhietro/Winlix/releases)
 
 Baixe o pacote Debian e instale com o APT para resolver as dependências.
 
 ```sh
-sudo apt install ./winlix_0.4.0_amd64.deb
+sudo apt install ./winlix_0.5.0_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -17,7 +17,7 @@ winlix --help
 Se estiver instalando a partir do código, use os comandos abaixo. O executável vai para `/usr/local/bin/winlix`. O pacote Debian usa `/usr/bin/winlix`. Os dois métodos usam `/etc/winlix/winlix.toml`.
 
 ```sh
-sudo apt install python3 qemu-system-x86 qemu-system-gui qemu-utils genisoimage curl
+sudo apt install python3 qemu-system-x86 qemu-system-gui qemu-utils genisoimage curl grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools busybox-static cpio kmod zstd
 sudo ./packaging/install.sh
 ```
 
@@ -33,15 +33,16 @@ winlix share
 winlix iso search
 winlix install
 winlix list
+winlix ps
 winlix stop
 winlix start
 ```
 
-As ISOs baixadas ficam em `${XDG_DATA_HOME:-~/.local/share}/winlix/iso/`. Use `winlix install --locale pt-br` para baixar e instalar em português. `winlix iso download pt-br --refresh` consulta e baixa novamente a mídia oficial. Para usar um arquivo que você já baixou, execute `winlix install --iso ~/Downloads/windows11-ltsc.iso`. Ao usar uma ISO em português, passe também `--locale pt-br`. Uma ISO local definida em `iso` no arquivo de configuração tem precedência sobre o download automático.
+As ISOs baixadas ficam em `${XDG_DATA_HOME:-~/.local/share}/winlix/iso/`. Use `winlix install --locale pt-br` para baixar e instalar em português. `winlix iso download pt-br --refresh` consulta e baixa novamente a mídia oficial. Para usar um arquivo que você já baixou, execute `winlix install ~/Downloads/windows11-ltsc.iso` para a VM padrão ou `winlix install bancada ~/Downloads/windows11-ltsc.iso` para outra VM. `install --iso CAMINHO` continua disponível. Ao usar uma ISO em português, passe também `--locale pt-br`. Uma ISO local definida em `iso` no arquivo de configuração tem precedência sobre o download automático.
 
 O script do primeiro login copia os arquivos do CD para o desktop e abre o instalador do MSP se ele estiver presente. Confirme a instalação do driver USB no Windows. Após conectar o motor, o QEMU encaminha o identificador USB `2890:0201` à VM. Use apenas uma VM por vez com o motor físico. Se preferir usar o assistente do Windows, passe `install --manual` e execute o MSP pelo CD compartilhado.
 
-O desligamento padrão envia um pedido ACPI. Se o sistema convidado estiver travado, `winlix stop --force` encerra o QEMU imediatamente e pode perder alterações pendentes. `winlix list` mostra as VMs ativas do usuário, incluindo PID e estado. Para outra VM, use `winlix --vm bancada start`. Você também pode dar apelidos a discos de VMs já criadas sem mudar o nome da pasta ou da configuração:
+O desligamento padrão envia um pedido ACPI. Se o sistema convidado estiver travado, `winlix stop --force` encerra o QEMU imediatamente e pode perder alterações pendentes. `winlix list` mostra todas as VMs criadas, inclusive as desligadas; `winlix ps` mostra apenas as que estão em funcionamento, com PID e estado. Para outra VM, use `winlix start bancada`. Você também pode dar apelidos a discos de VMs já criadas sem mudar o nome da pasta ou da configuração:
 
 ```sh
 winlix alias oficina bancada
@@ -50,7 +51,7 @@ winlix stop oficina
 winlix unalias oficina
 ```
 
-`winlix alias oficina` cria um apelido para a VM padrão. Os apelidos são persistentes por usuário e aparecem em `winlix list` quando a VM está ativa.
+`winlix alias oficina` cria um apelido para a VM padrão. Os apelidos são persistentes por usuário e aparecem em `winlix list` e, quando a VM está ativa, em `winlix ps`.
 
 Os discos, logs e arquivos de cada VM ficam em `${XDG_DATA_HOME:-~/.local/share}/winlix/vms/<nome>/`. Para reaproveitar um disco do kit antigo, desligue a VM original e copie `build/windows.qcow2` para `windows.qcow2` na pasta da VM no Winlix. `winlix share` materializa a pasta correspondente. Configurações e dados do Windows já gravados no disco acompanham a cópia.
 
@@ -61,7 +62,7 @@ Para trocar arquivos nos dois sentidos, execute `winlix exchange` e abra no Wind
 Passe opções ao instalar ou iniciar uma VM para sobrescrever a configuração.
 
 ```sh
-winlix --vm bancada install --ram-mib 6144 --cpus 4 --disk-gib 96
+winlix install bancada --ram-mib 6144 --cpus 4 --disk-gib 96
 winlix start bancada --ram-mib 8192 --cpus 6 --disk-gib 128
 winlix config bancada
 ```
@@ -73,7 +74,7 @@ Desligue a VM antes de removê-la e escolha o destino do disco explicitamente:
 ```sh
 winlix remove bancada --keep-volume
 winlix remove outra-vm --delete-volume
-winlix --vm recuperada import /caminho/do/disco-mantido/windows.qcow2
+winlix import recuperada /caminho/do/disco-mantido/windows.qcow2
 ```
 
 A primeira opção preserva o disco e mostra o caminho. A segunda apaga o disco permanentemente. Os arquivos compartilhados e transferidos ficam arquivados em `removed/`, e os apelidos são removidos. A importação faz uma cópia, preservando o arquivo de origem.
@@ -83,25 +84,28 @@ A primeira opção preserva o disco e mostra o caminho. A segunda apaga o disco 
 O perfil usa o mesmo comando `winlix`. Para montar uma VM do Scania R560, use a pasta de compartilhamento da VM `scania-r560` e coloque nela o instalador `MSP_Installer*.exe` da Teknic.
 
 ```sh
-winlix --vm scania-r560 share
-winlix --vm scania-r560 install
+winlix share scania-r560
+winlix install scania-r560
 ```
 
-No primeiro login, conclua o instalador do MSP e confirme a instalação do driver da Teknic. Com a VM desligada, gere uma cópia do disco:
+No primeiro login, conclua o instalador do MSP e confirme a instalação do driver da Teknic. Com a VM desligada, gere uma ISO inicializável de recuperação:
 
 ```sh
 winlix stop scania-r560
-winlix --vm scania-r560 export ~/Downloads/Winlix-Scania-R560.qcow2
+winlix export scania-r560 ~/Downloads/Winlix-Scania-R560.iso
 ```
 
-Para iniciar uma imagem exportada, depois de baixá-la, importe-a com o Winlix principal:
+Inicialize outro computador pela ISO (UEFI ou BIOS). O ambiente de recuperação verifica o SHA-256 de cada parte, pede a partição Linux de destino e o caminho da pasta pessoal nessa partição, e só restaura a VM após confirmação explícita. Instale o Winlix no computador de destino e execute `winlix start scania-r560`. A restauração exige espaço suficiente para o disco QCOW2. Os arquivos compartilhados e o perfil da VM acompanham a ISO; se houver configuração específica da VM, ela também é copiada. O primeiro export em sistemas que protegem `/boot/vmlinuz-*` pode baixar o pacote oficial do kernel Ubuntu instalado, portanto precisa de rede. A mídia contém os dados e contas da VM: guarde-a com cuidado.
+
+Para uma cópia apenas do disco, mantenha a extensão `.qcow2` e importe-a depois:
 
 ```sh
-winlix --vm scania-r560 import ~/Downloads/Winlix-Scania-R560.qcow2
+winlix export scania-r560 ~/Downloads/Winlix-Scania-R560.qcow2
+winlix import scania-r560 ~/Downloads/Winlix-Scania-R560.qcow2
 winlix start scania-r560
 ```
 
-Para exibir a marca no início do boot, copie o arquivo `boot.bmp` para a mesma pasta de `windows.qcow2`. `winlix --vm scania-r560 share` mostra a pasta `shared` dentro do diretório da VM.
+Para exibir a marca no início do boot, copie o arquivo `boot.bmp` para a mesma pasta de `windows.qcow2`. `winlix share scania-r560` mostra a pasta `shared` dentro do diretório da VM.
 
 A exportação inclui o disco convidado completo. Confira as contas, os arquivos e os termos aplicáveis antes de compartilhar a imagem.
 
@@ -156,3 +160,5 @@ O workflow de release publica os dois arquivos no GitHub Releases quando VERSION
 [Documentação do formato Flatpak](https://docs.flatpak.org/en/latest/single-file-bundles.html)
 
 [Guia do Ubuntu e perfis de imagem](docs/ubuntu.md)
+
+[Guia da ISO de recuperação](docs/recovery.md)

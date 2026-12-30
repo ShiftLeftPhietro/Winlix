@@ -7,7 +7,7 @@ O Winlix cria e administra VMs Windows com QEMU para cada usuário. Este guia us
 Baixe o Debian em [Winlix Releases](https://github.com/ShiftLeftPhietro/Winlix/releases). Na pasta do download, execute:
 
 ```sh
-sudo apt install ./winlix_0.4.0_amd64.deb
+sudo apt install ./winlix_0.5.0_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -34,8 +34,8 @@ usb_devices = ["2890:0201"]
 ```sh
 winlix iso search
 winlix iso download en-us
-winlix --vm bancada share
-winlix --vm bancada install --iso ~/Downloads/windows.iso --cpus 4 --ram-mib 6144 --disk-gib 80
+winlix share bancada
+winlix install bancada ~/Downloads/windows.iso --cpus 4 --ram-mib 6144 --disk-gib 80
 ```
 
 Copie o instalador do MSP para o diretório indicado por share antes de instalar. O primeiro login dá acesso aos arquivos compartilhados. Use --manual para conduzir o Windows Setup. Para mídia em português, acrescente --locale pt-br.
@@ -51,7 +51,7 @@ O esquema está no diretório protocol do repositório e em /usr/share/winlix/pr
 ```
 
 ```sh
-winlix --vm pronta import ~/Downloads/pronto-windows.qcow2 --image-profile ~/Downloads/perfil.json
+winlix import pronta ~/Downloads/pronto-windows.qcow2 --image-profile ~/Downloads/perfil.json
 winlix config pronta
 winlix start pronta
 ```
@@ -62,13 +62,14 @@ A importação copia o QCOW2 e guarda os requisitos com a VM. Coloque boot.bmp a
 
 ```sh
 winlix list
+winlix ps
 winlix alias oficina bancada
 winlix start oficina --no-network
 winlix stop oficina
-winlix --vm bancada export ~/Downloads/bancada-backup.qcow2
+winlix export bancada ~/Downloads/bancada-backup.iso
 ```
 
-A exportação precisa de uma VM desligada e de um destino novo. Ela contém o disco. Guarde o perfil e o bitmap separadamente para reutilizá-los. start --disk-gib pode aumentar a capacidade virtual de forma persistente. Depois, amplie a partição pelo Windows.
+A exportação precisa de uma VM desligada e de um destino novo. A ISO inicializável inclui o disco, o perfil, o bitmap e os arquivos compartilhados. Inicie outro computador pela ISO e siga o assistente de recuperação para escolher a partição Linux e a pasta pessoal de destino. `winlix list` inclui VMs desligadas; `winlix ps` mostra as ativas. Se quiser somente uma cópia do disco, use a extensão `.qcow2`. `start --disk-gib` pode aumentar a capacidade virtual de forma persistente. Depois, amplie a partição pelo Windows.
 
 ## Remover e atualizar
 
@@ -86,4 +87,4 @@ A remoção informa o caminho do disco preservado. Para apagá-lo, escolha --del
 - **Perfil recusado.** Confira o campo format, os valores inteiros positivos e os IDs USB hexadecimais no formato VID:PID. Um disco importado precisa ter a capacidade virtual exigida.
 - **QEMU encerrou ao iniciar.** Leia ~/.local/share/winlix/vms/NOME/qemu.log (ou o caminho equivalente em XDG_DATA_HOME). Verifique o backend gráfico e os recursos configurados.
 - **USB ausente no convidado.** Reconecte o dispositivo após instalar a regra udev. Confira o ID com lsusb e a instalação do driver dentro do Windows.
-- **VM ainda ativa.** Aguarde o desligamento do Windows e confira winlix list. stop --force encerra o processo e pode perder gravações pendentes.
+- **VM ainda ativa.** Aguarde o desligamento do Windows e confira `winlix ps`. `stop --force` encerra o processo e pode perder gravações pendentes.

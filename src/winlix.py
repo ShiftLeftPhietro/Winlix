@@ -24,12 +24,12 @@ USER_CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 IMAGE_PROTOCOL = "winlix-image/v1"
 RESOURCES = ("cpus", "ram_mib", "disk_gib")
-BANNER = """██   ██  ███████  ██   ██  ██       ███████  ██   ██
-██   ██     ██    ███  ██  ██          ██     ██ ██
-██   ██     ██    ██ █ ██  ██          ██      ███
-██ █ ██     ██    ██  ███  ██          ██      ███
-███ ███     ██    ██   ██  ██          ██     ██ ██
-██   ██  ███████  ██   ██  ███████  ███████  ██   ██"""
+BANNER = """    ██   ██  ███████  ██   ██  ██       ███████  ██   ██
+    ██   ██     ██    ███  ██  ██          ██     ██ ██
+    ██   ██     ██    ██ █ ██  ██          ██      ███
+    ██ █ ██     ██    ██  ███  ██          ██      ███
+    ███ ███     ██    ██   ██  ██          ██     ██ ██
+    ██   ██  ███████  ██   ██  ███████  ███████  ██   ██"""
 DEFAULTS = ASSETS / "winlix.toml"
 if not DEFAULTS.is_file():
     DEFAULTS = ASSETS.parent / "etc/winlix.toml"
@@ -264,7 +264,7 @@ def qmp(name, command):
             return response["return"]
 
 
-def list_vms():
+def list_vms(active_only=False):
     root = DATA / "vms"
     aliases = {}
     alias_root = DATA / "aliases"
@@ -272,24 +272,30 @@ def list_vms():
         for path in sorted(alias_root.iterdir()):
             if path.is_symlink() and (target := alias_target(path)) is not None:
                 aliases.setdefault(target, []).append(path.name)
-    running = False
+    found = False
     if root.is_dir():
         for folder in sorted(root.iterdir()):
-            if not folder.is_dir() or not NAME.fullmatch(folder.name):
+            if not folder.is_dir() or not NAME.fullmatch(folder.name) or not (folder / "windows.qcow2").is_file():
                 continue
             status = qmp(folder.name, "query-status")
+            if active_only and status is None:
+                continue
             if status is not None:
                 pid_file = folder / "qemu.pid"
                 try:
                     pid = pid_file.read_text().strip()
                 except FileNotFoundError:
                     pid = "—"
-                labels = aliases.get(folder.name, ())
-                suffix = f"\tapelidos: {', '.join(labels)}" if labels else ""
-                print(f"{folder.name}\tPID {pid}\t{status['status']}{suffix}")
-                running = True
-    if not running:
-        print("Nenhuma VM do Winlix ativa para este usuário.")
+                state = f"PID {pid}\t{status['status']}"
+            else:
+                state = "desligada"
+            labels = aliases.get(folder.name, ())
+            suffix = f"\tapelidos: {', '.join(labels)}" if labels else ""
+            print(f"{folder.name}\t{state}{suffix}")
+            found = True
+    if not found:
+        print("Nenhuma VM do Winlix ativa para este usuário." if active_only
+              else "Nenhuma VM do Winlix criada para este usuário.")
 
 
 def stop_vm(name, force, timeout):
@@ -570,20 +576,21 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(
         prog="winlix",
-        usage="winlix [--vm NOME] COMANDO [OPÇÕES]",
+        usage="winlix COMANDO [VM] [OPÇÕES]",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=f"{BANNER}\n\nGerencie máquinas virtuais Windows no Linux com QEMU.",
         epilog="""Comandos por tarefa
   Preparar mídia e discos    iso, install, import, export
-  Operar máquinas            start, stop, list (ps), config, remove
+  Operar máquinas            start, stop, list, ps, config, remove
   Gerenciar apelidos         alias, unalias
   Transferir arquivos        share, exchange
   Atualizar o Winlix         update
 
 Exemplos
   winlix iso search
-  winlix --vm bancada install --ram-mib 6144 --cpus 4
+  winlix install bancada --ram-mib 6144 --cpus 4
   winlix start oficina --no-network
+  winlix export oficina ~/Downloads/oficina.iso
   winlix remove bancada --keep-volume
   winlix update --check
 
@@ -594,9 +601,10 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
         version_file = ASSETS.parent / "VERSION"
     parser.add_argument("--version", action="version",
                         version=f"%(prog)s {version_file.read_text().strip()}")
-    parser.add_argument("--vm", type=valid_name, help="nome ou apelido da VM (padrão: default)")
+    parser.add_argument("--vm", type=valid_name, help=argparse.SUPPRESS)
     commands = parser.add_subparsers(dest="action", required=True, title="Comandos", metavar="COMANDO")
-    commands.add_parser("list", aliases=["ps"], help="listar VMs ativas, PIDs e apelidos")
+    commands.add_parser("list", help="listar todas as VMs criadas e seus estados")
+    commands.add_parser("ps", help="listar somente VMs em funcionamento")
     start = commands.add_parser("start", help="iniciar uma VM já instalada")
     start.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     add_vm_options(start)
@@ -607,10 +615,12 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     alias.add_argument("target", nargs="?", type=valid_name, help="nome da VM")
     unalias = commands.add_parser("unalias", help="remover um apelido")
     unalias.add_argument("label", type=valid_name)
-    export = commands.add_parser("export", help="exportar o disco de uma VM desligada")
-    export.add_argument("output", help="arquivo .qcow2 de destino")
+    export = commands.add_parser("export", help="exportar uma ISO inicializável de recuperação da VM desligada")
+    export.add_argument("target_or_output", help="nome ou apelido da VM; ou destino com --vm legado")
+    export.add_argument("output", nargs="?", help="arquivo .iso de destino (.qcow2 para cópia legada)")
     importer = commands.add_parser("import", help="criar uma VM a partir de uma cópia de um disco QCOW2")
-    importer.add_argument("input_path", help="arquivo .qcow2 de origem")
+    importer.add_argument("target_or_input", help="nome ou apelido da VM; ou origem com --vm legado")
+    importer.add_argument("input_path", nargs="?", help="arquivo .qcow2 de origem")
     importer.add_argument("--image-profile", help="perfil JSON de requisitos da imagem")
     remove = commands.add_parser("remove", help="remover uma VM desligada")
     remove.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
@@ -619,8 +629,10 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     removal.add_argument("--delete-volume", action="store_true", help="apagar o disco permanentemente")
     update = commands.add_parser("update", help="consultar e instalar a versão mais recente do Winlix")
     update.add_argument("--check", action="store_true", help="consultar sem instalar")
-    commands.add_parser("share", help="criar e mostrar a pasta do CD compartilhado")
+    share = commands.add_parser("share", help="criar e mostrar a pasta do CD compartilhado")
+    share.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     exchange = commands.add_parser("exchange", help="transferir arquivos entre a VM e o host")
+    exchange.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     exchange.add_argument("--port", type=int, default=8000)
     catalog = commands.add_parser("iso", help="pesquisar e baixar ISOs oficiais compatíveis")
     catalog_actions = catalog.add_subparsers(dest="iso_action", required=True)
@@ -630,6 +642,8 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     download.add_argument("locale", nargs="?", choices=("en-us", "pt-br"))
     download.add_argument("--refresh", action="store_true", help="atualizar a ISO em cache")
     install = commands.add_parser("install", help="baixar a ISO oficial e instalar o Windows")
+    install.add_argument("target_or_iso", nargs="?", help="nome da VM ou caminho da ISO para a VM padrão")
+    install.add_argument("iso_path", nargs="?", help="caminho da ISO quando o nome da VM foi informado")
     install.add_argument("--iso", help="caminho da ISO oficial do Windows")
     install.add_argument("--locale", choices=("en-us", "pt-br"), help="idioma da mídia e da instalação")
     install.add_argument("--manual", action="store_true", help="usar o instalador interativo")
@@ -641,11 +655,46 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     stop.add_argument("--timeout", type=int, default=60, help="tempo de espera em segundos")
     arguments = parser.parse_args()
     target = getattr(arguments, "target", None)
+    if arguments.action == "install" and arguments.target_or_iso:
+        if arguments.iso_path:
+            try:
+                target = valid_name(arguments.target_or_iso)
+            except argparse.ArgumentTypeError as error:
+                parser.error(str(error))
+            if arguments.iso:
+                parser.error("Informe a ISO por caminho posicional ou --iso, não ambos.")
+            arguments.iso = arguments.iso_path
+        elif arguments.target_or_iso.lower().endswith(".iso"):
+            if arguments.iso:
+                parser.error("Informe a ISO por caminho posicional ou --iso, não ambos.")
+            arguments.iso = arguments.target_or_iso
+        else:
+            try:
+                target = valid_name(arguments.target_or_iso)
+            except argparse.ArgumentTypeError as error:
+                parser.error(str(error))
+    if arguments.action in ("export", "import"):
+        second = getattr(arguments, "output", None) if arguments.action == "export" else arguments.input_path
+        first = arguments.target_or_output if arguments.action == "export" else arguments.target_or_input
+        if second is None:
+            if not arguments.vm:
+                parser.error(f"Informe VM e arquivo em 'winlix {arguments.action} VM ARQUIVO'.")
+            if arguments.action == "export":
+                arguments.output = first
+            else:
+                arguments.input_path = first
+        else:
+            try:
+                target = valid_name(first)
+            except argparse.ArgumentTypeError as error:
+                parser.error(str(error))
+            if arguments.vm:
+                parser.error("Informe o nome da VM em uma única posição.")
     if target and arguments.vm:
         parser.error("Informe o nome da VM em uma única posição.")
     selector = target or arguments.vm or "default"
     if arguments.action in ("list", "ps"):
-        list_vms()
+        list_vms(active_only=arguments.action == "ps")
         return
     if arguments.action in ("alias", "unalias"):
         manage_alias(arguments.label, selector, remove=arguments.action == "unalias")
@@ -669,7 +718,10 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
             parser.error("--timeout deve ser positivo.")
         stop_vm(name, arguments.force, arguments.timeout)
     elif arguments.action == "export":
-        export_disk(name, arguments.output)
+        if Path(arguments.output).suffix.lower() == ".qcow2":
+            export_disk(name, arguments.output)
+        else:
+            load_module("recovery").export_iso(name, arguments.output, directory(name), locked, qmp)
     elif arguments.action == "import":
         import_disk(name, arguments.input_path, load_image_profile(arguments.image_profile, "qcow2"))
     elif arguments.action == "exchange":
@@ -712,7 +764,7 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
         if iso:
             image = Path(iso).expanduser().resolve()
             if image.suffix.lower() != ".iso" or not image.is_file() or not catalog.is_iso(image):
-                raise WinlixError("Informe uma ISO completa com install --iso /caminho/windows.iso.")
+                raise WinlixError("Informe uma ISO completa com winlix install [VM] /caminho/windows.iso.")
         else:
             image = catalog.download(DATA / "iso", locale)
         launch(name, config, image, arguments.manual, catalog.EDITIONS[locale][2],
@@ -722,5 +774,5 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
 if __name__ == "__main__":
     try:
         main()
-    except (WinlixError, OSError, ValueError, subprocess.SubprocessError) as error:
+    except (WinlixError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(f"winlix: {error}")
