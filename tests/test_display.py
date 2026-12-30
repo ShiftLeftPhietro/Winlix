@@ -44,8 +44,8 @@ class DisplayTests(unittest.TestCase):
                 winlix.launch("demo", config, None)
             arguments = launch.call_args.args[0]
             self.assertEqual(arguments[arguments.index("-display") + 1], "spice-app")
-            self.assertEqual(arguments[arguments.index("-vga") + 1], "none")
-            self.assertIn("qxl-vga,vgamem_mb=64,ram_size_mb=128,vram_size_mb=64", arguments)
+            self.assertEqual(arguments[arguments.index("-vga") + 1], "std")
+            self.assertNotIn("qxl-vga,vgamem_mb=64,ram_size_mb=128,vram_size_mb=64", arguments)
             self.assertIn("spicevmc,id=vdagent,name=vdagent", arguments)
 
     def test_fullscreen_spice_uses_private_socket_and_viewer(self):
@@ -57,7 +57,7 @@ class DisplayTests(unittest.TestCase):
             with patch.object(winlix, "USER_CONFIG", Path(temporary) / "config"), patch.object(
                 winlix, "CONFIG", Path(temporary) / "system"
             ):
-                config = winlix.read_config("demo", {"display": "spice", "fullscreen": True,
+                config = winlix.read_config("demo", {"display": "spice", "video": "qxl", "fullscreen": True,
                                                        "acceleration": "tcg", "usb_devices": []})
             class Process:
                 pid = 123

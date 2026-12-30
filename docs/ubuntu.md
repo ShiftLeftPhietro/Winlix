@@ -7,7 +7,7 @@ O Winlix cria e administra VMs Windows com QEMU para cada usuário. Este guia us
 Baixe o Debian em [Winlix Releases](https://github.com/ShiftLeftPhietro/Winlix/releases). Na pasta do download, execute:
 
 ```sh
-sudo apt install ./winlix_0.5.4_amd64.deb
+sudo apt install ./winlix_0.5.5_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -22,7 +22,7 @@ Para manter a VM sem rede durante a primeira configuração do Windows, execute 
 
 Para usar o virt-viewer, execute `winlix start bancada --display spice`. `winlix config bancada --display spice` mantém essa escolha nos próximos boots. O pacote Debian inclui a dependência `virt-viewer`; uma instalação pelo código exige `sudo apt install virt-viewer`. O redimensionamento automático da área de trabalho requer drivers e o agente SPICE dentro do Windows. O ganho principal de velocidade do sistema vem do KVM, indicado por `winlix doctor bancada`.
 
-Para preencher o monitor, use `winlix config bancada --display spice --fullscreen` e `winlix restart bancada`. Baixe as SPICE Guest Tools em <https://www.spice-space.org/download.html>, copie o instalador para o diretório exibido por `winlix share bancada` e reinicie a VM. Instale as ferramentas como administrador no Windows a partir do CD **Winlix** e reinicie o convidado. Até o driver e o agente SPICE estarem ativos, o Windows pode continuar em 1024×768 com bordas laterais. O visualizador em tela cheia não altera sozinho a resolução do sistema convidado.
+Para abrir em tela cheia, use `winlix config bancada --display spice --fullscreen` e `winlix restart bancada`. O adaptador padrão `video = "std"` mantém o vídeo VGA básico. Baixe as SPICE Guest Tools em <https://www.spice-space.org/download.html>, copie o instalador para o diretório exibido por `winlix share bancada` e reinicie a VM. Instale as ferramentas como administrador no Windows a partir do CD **Winlix** e reinicie o convidado. Depois, teste `winlix restart bancada --display spice --video qxl --fullscreen` para permitir o ajuste da resolução pelo agente SPICE. Caso o Windows não exiba imagem ou não conclua o boot com QXL, volte a `--video std`. O VGA básico pode manter bordas laterais.
 
 Para configurar uma bancada, crie ~/.config/winlix/vms/bancada.toml com:
 

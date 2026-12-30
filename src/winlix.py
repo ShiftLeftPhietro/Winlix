@@ -59,7 +59,7 @@ def read_config(name, overrides=None):
             unknown = values.keys() - {
                 "ram_mib", "cpus", "disk_gib", "network", "acceleration",
                 "usb_devices", "windows_user", "auto_logon", "password_file", "iso", "display",
-                "fullscreen", "ssh_port",
+                "fullscreen", "ssh_port", "video",
                 "iso_locale",
             }
             if unknown:
@@ -85,6 +85,10 @@ def read_config(name, overrides=None):
         raise WinlixError("acceleration deve ser auto, kvm ou tcg.")
     if config["display"] not in ("gtk", "spice", "none"):
         raise WinlixError("display deve ser gtk, spice ou none.")
+    if config["video"] not in ("std", "qxl"):
+        raise WinlixError("video deve ser std ou qxl.")
+    if config["video"] == "qxl" and config["display"] != "spice":
+        raise WinlixError("video qxl exige display spice.")
     if config["fullscreen"] and config["display"] == "none":
         raise WinlixError("fullscreen exige display gtk ou spice.")
     if type(config["ssh_port"]) is not int or not 0 <= config["ssh_port"] <= 65535:
@@ -813,7 +817,7 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, pro
             "-cpu", "host" if acceleration == "kvm" else "max",
             "-m", str(config["ram_mib"]), "-smp", str(config["cpus"]),
             "-rtc", "base=localtime", "-display", display,
-            "-vga", "none" if config["display"] == "spice" else "std",
+            "-vga", "none" if config["display"] == "spice" and config["video"] == "qxl" else "std",
             "-qmp", f"unix:{qemu_value(monitor)},server=on,wait=off",
             "-pidfile", str(pid_file), "-device", "qemu-xhci,id=xhci",
             "-device", "usb-tablet,bus=xhci.0",
@@ -822,7 +826,8 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, pro
             "-device", "ide-hd,drive=hd,bus=ide.0,bootindex=1",
         ]
         if config["display"] == "spice":
-            args += ["-device", "qxl-vga,vgamem_mb=64,ram_size_mb=128,vram_size_mb=64"]
+            if config["video"] == "qxl":
+                args += ["-device", "qxl-vga,vgamem_mb=64,ram_size_mb=128,vram_size_mb=64"]
             if full_spice:
                 args += ["-spice", f"unix=on,addr={qemu_value(spice_socket)},disable-ticketing=on"]
             args += ["-device", "virtio-serial-pci", "-chardev", "spicevmc,id=vdagent,name=vdagent",
@@ -880,6 +885,7 @@ def add_vm_options(parser):
     parser.add_argument("--disk-gib", type=int, help="tamanho do disco em GiB, com alteração persistente")
     parser.add_argument("--network", action=argparse.BooleanOptionalAction, help="habilitar ou desabilitar a rede")
     parser.add_argument("--display", choices=("gtk", "spice", "none"), help="janela GTK, SPICE ou sem janela")
+    parser.add_argument("--video", choices=("std", "qxl"), help="adaptador de vídeo da VM")
     parser.add_argument("--fullscreen", action=argparse.BooleanOptionalAction,
                         help="abrir o visualizador em tela cheia")
     parser.add_argument("--ssh-port", type=int, help="porta local para o SSH da VM (0 escolhe automaticamente)")
@@ -928,6 +934,8 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
                                help="salvar rede ligada ou desligada para os próximos boots")
     configuration.add_argument("--display", choices=("gtk", "spice", "none"),
                                help="salvar o visualizador para os próximos boots")
+    configuration.add_argument("--video", choices=("std", "qxl"),
+                               help="salvar o adaptador de vídeo para os próximos boots")
     configuration.add_argument("--fullscreen", action=argparse.BooleanOptionalAction,
                                help="salvar preferência de tela cheia")
     configuration.add_argument("--ssh-port", type=int, help="salvar porta SSH local (0 escolhe automaticamente)")
@@ -1088,7 +1096,7 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
         if arguments.timeout < 1:
             parser.error("--timeout deve ser positivo.")
         overrides = {
-            key: value for key in ("ram_mib", "cpus", "disk_gib", "network", "display",
+            key: value for key in ("ram_mib", "cpus", "disk_gib", "network", "display", "video",
                               "fullscreen", "ssh_port", "acceleration")
             if (value := getattr(arguments, key, None)) is not None
         }
@@ -1120,13 +1128,13 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
                 arguments.command, arguments.script)
     else:
         overrides = {
-            key: value for key in ("ram_mib", "cpus", "disk_gib", "network", "display",
+            key: value for key in ("ram_mib", "cpus", "disk_gib", "network", "display", "video",
                               "fullscreen", "ssh_port", "acceleration")
             if (value := getattr(arguments, key, None)) is not None
         }
         config = read_config(name, overrides)
         if arguments.action == "config":
-            if (arguments.network is not None or arguments.display is not None
+            if (arguments.network is not None or arguments.display is not None or arguments.video is not None
                     or arguments.fullscreen is not None or arguments.ssh_port is not None):
                 if not (directory(name) / "windows.qcow2").is_file():
                     raise WinlixError(f"VM inexistente ou sem disco: {name}.")
@@ -1135,6 +1143,9 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
                 if arguments.display is not None:
                     set_vm_setting(name, "display", json.dumps(arguments.display))
                     print(f"Visualizador de {name}: {arguments.display}.")
+                if arguments.video is not None:
+                    set_vm_setting(name, "video", json.dumps(arguments.video))
+                    print(f"Vídeo de {name}: {arguments.video}.")
                 if arguments.fullscreen is not None:
                     set_vm_setting(name, "fullscreen", "true" if arguments.fullscreen else "false")
                     print(f"Tela cheia de {name}: {'ligada' if arguments.fullscreen else 'desligada'}.")

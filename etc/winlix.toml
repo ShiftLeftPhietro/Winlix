@@ -4,6 +4,8 @@ cpus = 4
 disk_gib = 64
 network = true
 display = "gtk"
+# std inicia Windows sem driver adicional; qxl exige driver de video no convidado.
+video = "std"
 fullscreen = false
 # auto usa KVM quando disponível e TCG nos demais casos.
 acceleration = "auto"
