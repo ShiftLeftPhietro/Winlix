@@ -59,7 +59,7 @@ def read_config(name, overrides=None):
             unknown = values.keys() - {
                 "ram_mib", "cpus", "disk_gib", "network", "acceleration",
                 "usb_devices", "windows_user", "auto_logon", "password_file", "iso", "display",
-                "fullscreen", "ssh_port", "video",
+                "fullscreen", "ssh_port", "rdp_port", "video",
                 "iso_locale",
             }
             if unknown:
@@ -93,11 +93,77 @@ def read_config(name, overrides=None):
         raise WinlixError("fullscreen exige display gtk ou spice.")
     if type(config["ssh_port"]) is not int or not 0 <= config["ssh_port"] <= 65535:
         raise WinlixError("ssh_port deve estar entre 0 e 65535 (0 escolhe automaticamente).")
+    if type(config["rdp_port"]) is not int or not 0 <= config["rdp_port"] <= 65535:
+        raise WinlixError("rdp_port deve estar entre 0 e 65535 (0 escolhe automaticamente).")
+    if config["rdp_port"] and config["rdp_port"] == ssh_port(name, config):
+        raise WinlixError("rdp_port deve ser diferente da porta SSH da VM.")
     return config
 
 
 def ssh_port(name, config):
     return config["ssh_port"] or 22000 + zlib.crc32(name.encode()) % 20000
+
+
+def rdp_port(name, config):
+    return config["rdp_port"] or 43000 + zlib.crc32(name.encode()) % 20000
+
+
+def _display_scale(x_width, physical_width, monitor_scale):
+    if physical_width <= 0 or monitor_scale <= 0:
+        return 100
+    value = round(100 * x_width * monitor_scale / physical_width)
+    return value if 100 <= value <= 500 else 100
+
+
+def automatic_rdp_scale():
+    """Account for XWayland supersampling on a single GNOME monitor."""
+    if os.environ.get("XDG_SESSION_TYPE") != "wayland":
+        return 100
+    try:
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        reply = bus.call_sync("org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
+                              "org.gnome.Mutter.DisplayConfig", "GetCurrentState", None, None,
+                              Gio.DBusCallFlags.NONE, 2000, None)
+        _, monitors, logical, _ = reply.unpack()
+        if len(monitors) != 1 or len(logical) != 1:
+            return 100
+        modes = [mode for mode in monitors[0][1] if mode[6].get("is-current")]
+        if len(modes) != 1:
+            return 100
+        output = subprocess.check_output(["xrandr", "--current"], text=True, timeout=2)
+        match = re.search(r"\bcurrent (\d+) x (\d+)\b", output)
+        return _display_scale(int(match[1]), modes[0][1], logical[0][2]) if match else 100
+    except Exception:
+        return 100
+
+
+def run_rdp(name, config, user=None, port=None, scale=None, windowed=False):
+    if not (directory(name) / "windows.qcow2").is_file():
+        raise WinlixError(f"{name} ainda não tem um disco instalado.")
+    if not config["network"]:
+        raise WinlixError(f"A rede de {name} está desligada. Use winlix config {name} --network.")
+    if qmp(name, "query-status") is None:
+        raise WinlixError(f"Inicie {name} antes de acessar via RDP.")
+    client = shutil.which("xfreerdp") or shutil.which("xfreerdp3")
+    if client is None:
+        raise WinlixError("Instale freerdp-x11 no host para usar RDP.")
+    user = user or config["windows_user"]
+    if not isinstance(user, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", user):
+        raise WinlixError("Informe um usuário Windows válido com --user.")
+    port = port if port is not None else rdp_port(name, config)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise WinlixError("A porta RDP deve estar entre 1 e 65535.")
+    scale = automatic_rdp_scale() if scale is None else scale
+    if type(scale) is not int or not 100 <= scale <= 500:
+        raise WinlixError("A escala RDP deve estar entre 100 e 500 por cento.")
+    command = [client, f"/v:127.0.0.1:{port}", f"/u:{user}", "/d:.",
+               "+dynamic-resolution", f"/scale-desktop:{scale}", "/cert:tofu"]
+    command.append("/size:80%" if windowed else "/f")
+    print(f"RDP de {name}: escala {scale}% · porta local {port}.", flush=True)
+    subprocess.run(command, check=True)
 
 
 def prepare_ssh(name):
@@ -114,6 +180,22 @@ def prepare_ssh(name):
             shutil.copyfile(source, destination)
     print(f"Arquivos para ativar SSH preparados em {shared}.")
     print("Inicie a VM e execute Winlix-Enable-SSH.cmd como administrador na unidade de CD do Winlix.")
+
+
+def prepare_rdp(name):
+    if not (directory(name) / "windows.qcow2").is_file():
+        raise WinlixError(f"{name} ainda não tem um disco instalado.")
+    shared = directory(name) / "shared"
+    shared.mkdir(parents=True, exist_ok=True)
+    for filename in ("Winlix-Enable-RDP.ps1", "Winlix-Enable-RDP.cmd"):
+        source = ASSETS / filename
+        destination = shared / filename
+        if destination.exists() and destination.read_bytes() != source.read_bytes():
+            raise WinlixError(f"{destination} já existe com conteúdo diferente; escolha outro destino.")
+        if not destination.exists():
+            shutil.copyfile(source, destination)
+    print(f"Arquivos para ativar RDP preparados em {shared}.")
+    print("Inicie a VM e execute Winlix-Enable-RDP.cmd como administrador na unidade de CD do Winlix.")
 
 
 def ssh_arguments(name, config, user=None, port=None):
@@ -809,7 +891,8 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, pro
         display = ("none" if full_spice else "spice-app") if config["display"] == "spice" else (
             "gtk,full-screen=on" if config["display"] == "gtk" and config["fullscreen"] else config["display"]
         )
-        nic = (f"user,model=e1000e,hostfwd=tcp:127.0.0.1:{ssh_port(name, config)}-:22"
+        nic = (f"user,model=e1000e,hostfwd=tcp:127.0.0.1:{ssh_port(name, config)}-:22,"
+               f"hostfwd=tcp:127.0.0.1:{rdp_port(name, config)}-:3389"
                if config["network"] else "none")
         args = [
             "qemu-system-x86_64", "-name", f"winlix-{name}",
@@ -903,7 +986,7 @@ def main():
   Preparar mídia e discos    iso, install, import, export
   Operar máquinas            start, stop, restart, list, ps, config, remove
   Gerenciar apelidos         alias, unalias
-  Acessar Windows            ssh, exec, share, exchange
+  Acessar Windows            ssh, exec, rdp, share, exchange
   Atualizar o Winlix         update
 
 Exemplos
@@ -939,6 +1022,7 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     configuration.add_argument("--fullscreen", action=argparse.BooleanOptionalAction,
                                help="salvar preferência de tela cheia")
     configuration.add_argument("--ssh-port", type=int, help="salvar porta SSH local (0 escolhe automaticamente)")
+    configuration.add_argument("--rdp-port", type=int, help="salvar porta RDP local (0 escolhe automaticamente)")
     doctor = commands.add_parser("doctor", help="verificar KVM, QEMU, disco, rede, perfil e USB da VM")
     doctor.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     alias = commands.add_parser("alias", help="dar um apelido a uma VM com disco instalado")
@@ -973,6 +1057,13 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     ssh.add_argument("--user", help="usuário local do Windows")
     ssh.add_argument("--port", type=int, help="porta SSH local, se foi alterada ao iniciar a VM")
     ssh.add_argument("--prepare", action="store_true", help="preparar ativação do OpenSSH Server no CD compartilhado")
+    rdp = commands.add_parser("rdp", help="abrir Windows com resolução dinâmica via RDP")
+    rdp.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
+    rdp.add_argument("--user", help="usuário local do Windows")
+    rdp.add_argument("--port", type=int, help="porta RDP local, se foi alterada ao iniciar a VM")
+    rdp.add_argument("--scale", type=int, help="escala de interface em porcentagem, detectada se omitida")
+    rdp.add_argument("--windowed", action="store_true", help="abrir em janela em vez de tela cheia")
+    rdp.add_argument("--prepare", action="store_true", help="preparar ativação do RDP no CD compartilhado")
     remote_exec = commands.add_parser("exec", help="executar PowerShell ou um script .ps1 via SSH")
     remote_exec.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     remote_exec.add_argument("--user", help="usuário local do Windows")
@@ -1123,6 +1214,12 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
             prepare_ssh(name)
         else:
             run_ssh(name, read_config(name), arguments.user, arguments.port)
+    elif arguments.action == "rdp":
+        if arguments.prepare:
+            prepare_rdp(name)
+        else:
+            run_rdp(name, read_config(name), arguments.user, arguments.port,
+                    arguments.scale, arguments.windowed)
     elif arguments.action == "exec":
         run_ssh(name, read_config(name), arguments.user, arguments.port,
                 arguments.command, arguments.script)
@@ -1135,7 +1232,8 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
         config = read_config(name, overrides)
         if arguments.action == "config":
             if (arguments.network is not None or arguments.display is not None or arguments.video is not None
-                    or arguments.fullscreen is not None or arguments.ssh_port is not None):
+                    or arguments.fullscreen is not None or arguments.ssh_port is not None
+                    or arguments.rdp_port is not None):
                 if not (directory(name) / "windows.qcow2").is_file():
                     raise WinlixError(f"VM inexistente ou sem disco: {name}.")
                 if arguments.network is not None:
@@ -1154,6 +1252,11 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
                         parser.error("--ssh-port deve estar entre 0 e 65535.")
                     set_vm_setting(name, "ssh_port", str(arguments.ssh_port))
                     print(f"Porta SSH de {name}: {arguments.ssh_port or 'automática'}.")
+                if arguments.rdp_port is not None:
+                    if not 0 <= arguments.rdp_port <= 65535:
+                        parser.error("--rdp-port deve estar entre 0 e 65535.")
+                    set_vm_setting(name, "rdp_port", str(arguments.rdp_port))
+                    print(f"Porta RDP de {name}: {arguments.rdp_port or 'automática'}.")
                 config = read_config(name)
             profile = saved_image_profile(directory(name))
             apply_image_requirements(config, profile)

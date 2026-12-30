@@ -79,6 +79,7 @@ class DisplayTests(unittest.TestCase):
             self.assertIn("-spice", qemu)
             self.assertIn("unix=on,addr=", qemu[qemu.index("-spice") + 1])
             self.assertIn("hostfwd=tcp:127.0.0.1:", qemu[qemu.index("-nic") + 1])
+            self.assertIn("-:3389", qemu[qemu.index("-nic") + 1])
             self.assertEqual(viewer[:3], ["remote-viewer", "--full-screen", "--auto-resize=always"])
             self.assertTrue(viewer[3].startswith("spice+unix:///"))
 

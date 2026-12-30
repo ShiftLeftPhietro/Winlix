@@ -82,6 +82,8 @@ Use `winlix stop NOME` com o nome exato de `winlix list`. Sem nome, `stop` escol
 
 Para acessar o Windows pelo SSH, execute `winlix ssh NOME --prepare` e, no CD **Winlix** do convidado, execute `Winlix-Enable-SSH.cmd` como administrador. A instalação do recurso OpenSSH Server precisa de rede no Windows. Depois use `winlix ssh NOME --user USUARIO`, `winlix exec NOME --user USUARIO --command 'Get-Date'` ou `winlix exec NOME --user USUARIO --script ./tarefa.ps1`. A porta SSH encaminhada fica disponível somente em `127.0.0.1` no host; `winlix config NOME --ssh-port 2222` permite escolhê-la.
 
+Para uma sessão gráfica que acompanhe a janela, instale `freerdp-x11`, execute `winlix rdp NOME --prepare` e, no CD **Winlix** do convidado, execute `Winlix-Enable-RDP.cmd` como administrador. Reinicie a VM, então use `winlix rdp NOME --user USUARIO`. O cliente abre em tela cheia com resolução dinâmica; `--windowed` abre em janela e `--scale 200` define a escala da interface quando a detecção automática não corresponder ao monitor. O encaminhamento RDP é restrito a `127.0.0.1` no host, e o firewall da VM aceita a porta 3389 somente do gateway QEMU.
+
 ## Remover e atualizar
 
 ```sh

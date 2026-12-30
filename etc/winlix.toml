@@ -12,6 +12,8 @@ acceleration = "auto"
 usb_devices = ["2890:0201"]
 # 0 escolhe uma porta local estável a partir do nome da VM para encaminhar SSH.
 ssh_port = 0
+# 0 escolhe uma porta local estável para encaminhar RDP somente ao localhost.
+rdp_port = 0
 
 # Usados pela instalação automatizada do Windows.
 windows_user = "winlix"
