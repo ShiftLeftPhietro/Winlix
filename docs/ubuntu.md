@@ -7,7 +7,7 @@ O Winlix cria e administra VMs Windows com QEMU para cada usuário. Este guia us
 Baixe o Debian em [Winlix Releases](https://github.com/ShiftLeftPhietro/Winlix/releases). Na pasta do download, execute:
 
 ```sh
-sudo apt install ./winlix_0.5.2_amd64.deb
+sudo apt install ./winlix_0.5.3_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -74,6 +74,8 @@ winlix export bancada ~/Downloads/bancada-backup.iso
 ```
 
 A exportação precisa de uma VM desligada e de um destino novo. A ISO inicializável inclui o disco, o perfil, o bitmap e os arquivos compartilhados. Inicie outro computador pela ISO e siga o assistente de recuperação para escolher a partição Linux e a pasta pessoal de destino. `winlix list` inclui VMs desligadas; `winlix ps` mostra as ativas. Se quiser somente uma cópia do disco, use a extensão `.qcow2`. `start --disk-gib` pode aumentar a capacidade virtual de forma persistente. Depois, amplie a partição pelo Windows.
+
+Use `winlix stop NOME` com o nome exato de `winlix list`. Sem nome, `stop` escolhe a única VM ativa. Se o nome não existir, o Winlix sugere o mais próximo.
 
 ## Remover e atualizar
 

@@ -9,7 +9,7 @@ O Winlix executa máquinas virtuais Windows no Linux com QEMU e é voltado à op
 Baixe o pacote Debian e instale com o APT para resolver as dependências.
 
 ```sh
-sudo apt install ./winlix_0.5.2_amd64.deb
+sudo apt install ./winlix_0.5.3_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -43,6 +43,8 @@ As ISOs baixadas ficam em `${XDG_DATA_HOME:-~/.local/share}/winlix/iso/`. Use `w
 O script do primeiro login copia os arquivos do CD para o desktop e abre o instalador do MSP se ele estiver presente. Confirme a instalação do driver USB no Windows. Após conectar o motor, o QEMU encaminha o identificador USB `2890:0201` à VM. Use apenas uma VM por vez com o motor físico. Se preferir usar o assistente do Windows, passe `install --manual` e execute o MSP pelo CD compartilhado.
 
 O desligamento padrão envia um pedido ACPI. Se o sistema convidado estiver travado, `winlix stop --force` encerra o QEMU imediatamente e pode perder alterações pendentes. `winlix list` mostra todas as VMs criadas, inclusive as desligadas; `winlix ps` mostra apenas as que estão em funcionamento, com PID e estado. Para outra VM, use `winlix start bancada`. Você também pode dar apelidos a discos de VMs já criadas sem mudar o nome da pasta ou da configuração:
+
+`winlix stop pronto-windows` usa o nome exibido por `winlix list`. Se houver apenas uma VM ativa, `winlix stop` sem nome escolhe essa VM. Um nome digitado incorretamente produz uma sugestão em vez de dizer que a VM já está desligada.
 
 ```sh
 winlix alias oficina bancada

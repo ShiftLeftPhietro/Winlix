@@ -1,6 +1,7 @@
 """Comandos do Winlix para administrar máquinas QEMU por usuário."""
 import argparse
 import contextlib
+import difflib
 import fcntl
 import getpass
 import json
@@ -263,35 +264,56 @@ def locked(name):
 
 
 def qmp(name, command):
-    path = monitor_path(name)
-    if not path.is_socket():
-        return None
-    with socket.socket(socket.AF_UNIX) as connection:
-        connection.settimeout(2)
-        try:
-            connection.connect(str(path))
-        except (FileNotFoundError, ConnectionRefusedError):
-            return None
-        with connection.makefile("rwb") as stream:
-            greeting = json.loads(stream.readline())
-            if "QMP" not in greeting:
-                raise WinlixError(f"Resposta inesperada no monitor de {name}.")
-            response = None
-            for request in ("qmp_capabilities", command):
-                stream.write(json.dumps({"execute": request}).encode() + b"\n")
-                stream.flush()
-                while True:
-                    line = stream.readline()
-                    if not line:
-                        if request == "quit":
-                            return {}
-                        raise WinlixError(f"O monitor de {name} foi desconectado.")
-                    response = json.loads(line)
-                    if "event" not in response:
-                        break
-                if "error" in response:
-                    raise WinlixError(response["error"]["desc"])
-            return response["return"]
+    candidates = dict.fromkeys((monitor_path(name), directory(name) / "qmp.sock",
+                                Path(f"/run/user/{os.getuid()}/winlix/{name}.sock")))
+    for path in candidates:
+        if not path.is_socket():
+            continue
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(2)
+            try:
+                connection.connect(str(path))
+            except (FileNotFoundError, ConnectionRefusedError):
+                continue
+            with connection.makefile("rwb") as stream:
+                greeting = json.loads(stream.readline())
+                if "QMP" not in greeting:
+                    raise WinlixError(f"Resposta inesperada no monitor de {name}.")
+                response = None
+                for request in ("qmp_capabilities", command):
+                    stream.write(json.dumps({"execute": request}).encode() + b"\n")
+                    stream.flush()
+                    while True:
+                        line = stream.readline()
+                        if not line:
+                            if request == "quit":
+                                return {}
+                            raise WinlixError(f"O monitor de {name} foi desconectado.")
+                        response = json.loads(line)
+                        if "event" not in response:
+                            break
+                    if "error" in response:
+                        raise WinlixError(response["error"]["desc"])
+                return response["return"]
+    return None
+
+
+def process_active(name):
+    """Detect a QEMU process even when its monitor socket is missing."""
+    try:
+        pid = int((directory(name) / "qemu.pid").read_text().strip())
+        command = (Path("/proc") / str(pid) / "cmdline").read_bytes().split(b"\0")
+    except (FileNotFoundError, ValueError, OSError):
+        return False
+    return bool(command and b"qemu-system-x86_64" in command[0]
+                and b"-name" in command and f"winlix-{name}".encode() in command)
+
+
+def active_vm_names():
+    root = DATA / "vms"
+    return [folder.name for folder in sorted(root.glob("*"))
+            if folder.is_dir() and (folder / "windows.qcow2").is_file()
+            and (qmp(folder.name, "query-status") is not None or process_active(folder.name))]
 
 
 def list_vms(active_only=False):
@@ -393,11 +415,16 @@ def doctor_vm(name):
 
 def stop_vm(name, force, timeout):
     if not directory(name).is_dir():
-        print(f"{name} já está desligada.")
-        return
+        candidates = [path.name for path in (DATA / "vms").glob("*") if path.is_dir()]
+        nearest = difflib.get_close_matches(name, candidates, n=1, cutoff=0.4)
+        suggestion = f" Você quis dizer {nearest[0]}?" if nearest else ""
+        raise WinlixError(f"VM inexistente: {name}.{suggestion}")
     with locked(name):
         command = "quit" if force else "system_powerdown"
         if qmp(name, command) is None:
+            if process_active(name):
+                raise WinlixError(f"{name} parece ativa, mas o monitor QMP não responde. "
+                                  "Confira o socket e o PID da VM antes de tentar novamente.")
             print(f"{name} já está desligada.")
             return
         deadline = time.monotonic() + timeout
@@ -895,6 +922,18 @@ Para ver as opções de um comando, use winlix COMANDO --help.""",
     if target and arguments.vm:
         parser.error("Informe o nome da VM em uma única posição.")
     selector = target or arguments.vm or "default"
+    if arguments.action == "stop" and target is None and arguments.vm is None:
+        current = resolve_vm("default")
+        if qmp(current, "query-status") is None and not process_active(current):
+            active = active_vm_names()
+            if len(active) == 1:
+                selector = active[0]
+                print(f"VM ativa encontrada: {selector}.")
+            elif len(active) > 1:
+                parser.error("Há várias VMs ativas; informe o nome em winlix stop VM.")
+            elif not directory(current).is_dir():
+                print("Nenhuma VM ativa do Winlix.")
+                return
     if arguments.action in ("list", "ps"):
         list_vms(active_only=arguments.action == "ps")
         return
