@@ -360,7 +360,7 @@ def doctor_vm(name):
            "libere pelo menos 2 GiB no filesystem da VM")
     if shutil.which("qemu-img"):
         try:
-            capacity = disk_size(disk) / 1024**3
+            capacity = disk_size(disk, force_share=True) / 1024**3
             minimum = profile["requirements"]["disk_gib"] if profile else config["disk_gib"]
             report(f"disco virtual: {capacity:.1f} GiB", capacity >= minimum,
                    f"o perfil requer {minimum} GiB")
@@ -381,8 +381,12 @@ def doctor_vm(name):
                 found.append(Path(f"/dev/bus/usb/{bus:03d}/{number:03d}"))
             except (OSError, ValueError):
                 continue
-        report(f"USB {identifier}", bool(found) and any(os.access(path, os.R_OK | os.W_OK) for path in found),
-               "conecte o dispositivo e confira as permissões USB")
+        if not found:
+            report(f"USB {identifier}", False, "dispositivo não conectado; confira com lsusb")
+        else:
+            accessible = [path for path in found if os.access(path, os.R_OK | os.W_OK)]
+            report(f"USB {identifier}: {', '.join(map(str, found))}", bool(accessible),
+                   "dispositivo conectado, mas sem acesso; reconecte-o para aplicar a regra udev")
     print(f"Diagnóstico: {len(problems)} problema(s).")
     return not problems
 
@@ -586,8 +590,11 @@ def remove_vm(selector, delete_volume):
         print(f"Volume mantido: {kept_disk}")
 
 
-def disk_size(disk):
-    output = subprocess.check_output(["qemu-img", "info", "-f", "qcow2", "--output=json", str(disk)], text=True)
+def disk_size(disk, force_share=False):
+    args = ["qemu-img", "info", "-f", "qcow2", "--output=json"]
+    if force_share:
+        args.append("-U")
+    output = subprocess.check_output([*args, str(disk)], text=True)
     return json.loads(output)["virtual-size"]
 
 

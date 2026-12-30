@@ -93,5 +93,5 @@ A remoção padrão apaga o disco, todos os arquivos da VM, sua configuração d
 - **KVM indisponível.** Confira as permissões de /dev/kvm ou use --acceleration tcg. O primeiro boot em TCG pode demorar.
 - **Perfil recusado.** Confira o campo format, os valores inteiros positivos e os IDs USB hexadecimais no formato VID:PID. Um disco importado precisa ter a capacidade virtual exigida.
 - **QEMU encerrou ao iniciar.** Leia ~/.local/share/winlix/vms/NOME/qemu.log (ou o caminho equivalente em XDG_DATA_HOME). Verifique o backend gráfico e os recursos configurados.
-- **USB ausente no convidado.** Reconecte o dispositivo após instalar a regra udev. Confira o ID com lsusb e a instalação do driver dentro do Windows.
+- **USB ausente no convidado.** Execute `winlix doctor NOME`. Se o dispositivo `2890:0201` não estiver conectado, confirme com `lsusb -d 2890:0201`. Se aparecer em `/dev/bus/usb/...` sem acesso, reconecte-o após instalar o pacote para reaplicar a regra udev `uaccess`. Confira também o driver dentro do Windows.
 - **VM ainda ativa.** Aguarde o desligamento do Windows e confira `winlix ps`. `stop --force` encerra o processo e pode perder gravações pendentes.
