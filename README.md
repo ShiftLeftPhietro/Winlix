@@ -4,12 +4,12 @@ O Winlix executa máquinas virtuais Windows no Linux com QEMU e é voltado à op
 
 ## Instalação no Ubuntu 24.04 (x86-64)
 
-[Baixar pacote Debian](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix_0.3.0_amd64.deb) · [Baixar frontend Flatpak](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix.flatpak)
+[Baixar pacote Debian](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix_0.4.0_amd64.deb) · [Baixar frontend Flatpak](https://github.com/ShiftLeftPhietro/Winlix/raw/refs/heads/packages/winlix.flatpak)
 
 Baixe o pacote Debian e instale com o APT para resolver as dependências.
 
 ```sh
-sudo apt install ./winlix_0.3.0_amd64.deb
+sudo apt install ./winlix_0.4.0_amd64.deb
 winlix --version
 winlix --help
 ```
@@ -136,7 +136,7 @@ winlix update --check
 winlix update
 ```
 
-O atualizador consulta a branch `packages` do GitHub. Para instalar, ele confere o SHA-256 e os metadados do Debian e chama o APT. O APT pode pedir a senha de administração no terminal. Ao atualizar de uma versão anterior à 0.3.0, instale o novo `.deb` uma vez.
+O atualizador consulta a branch `packages` do GitHub. Para instalar, ele confere o SHA-256 e os metadados do Debian e chama o APT. O APT pode pedir a senha de administração no terminal. Ao atualizar de uma versão anterior à 0.4.0, instale o novo `.deb` uma vez.
 
 ## Flatpak
 
@@ -151,6 +151,8 @@ flatpak run io.github.ShiftLeftPhietro.winlix stop oficina
 
 Para gerar os arquivos de distribuição, use `./packaging/build-deb.sh` e `./packaging/build-flatpak.sh`. O Flatpak usa o runtime Freedesktop 25.08 em x86-64. Os pacotes são gerados em `dist/`. O manifesto em `packaging/` também pode ser usado com `flatpak-builder`.
 
-O workflow de release publica os dois arquivos no GitHub Releases quando uma tag de versão é enviada.
+O workflow de release publica os dois arquivos no GitHub Releases quando VERSION muda na main ou quando uma tag de versão correspondente é enviada.
 
 [Documentação do formato Flatpak](https://docs.flatpak.org/en/latest/single-file-bundles.html)
+
+[Guia do Ubuntu e perfis de imagem](docs/ubuntu.md)

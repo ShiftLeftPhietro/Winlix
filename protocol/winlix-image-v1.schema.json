@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/ShiftLeftPhietro/Winlix/main/protocol/winlix-image-v1.schema.json",
+  "title": "Winlix image profile v1",
+  "type": "object",
+  "required": ["protocol", "name", "format", "requirements"],
+  "properties": {
+    "protocol": { "const": "winlix-image/v1" },
+    "name": { "type": "string", "pattern": "\\S" },
+    "format": { "enum": ["iso", "qcow2"] },
+    "requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["architecture", "cpus", "ram_mib", "disk_gib"],
+      "properties": {
+        "architecture": { "const": "x86_64" },
+        "cpus": { "type": "integer", "minimum": 1 },
+        "ram_mib": { "type": "integer", "minimum": 1 },
+        "disk_gib": { "type": "integer", "minimum": 1 },
+        "usb_devices": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$" }
+        }
+      }
+    }
+  }
+}

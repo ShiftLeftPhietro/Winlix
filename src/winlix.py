@@ -22,6 +22,14 @@ DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "
 CONFIG = Path(os.environ.get("WINLIX_CONFIG_DIR", "/etc/winlix"))
 USER_CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "winlix"
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
+IMAGE_PROTOCOL = "winlix-image/v1"
+RESOURCES = ("cpus", "ram_mib", "disk_gib")
+BANNER = """██   ██  ███████  ██   ██  ██       ███████  ██   ██
+██   ██     ██    ███  ██  ██          ██     ██ ██
+██   ██     ██    ██ █ ██  ██          ██      ███
+██ █ ██     ██    ██  ███  ██          ██      ███
+███ ███     ██    ██   ██  ██          ██     ██ ██
+██   ██  ███████  ██   ██  ███████  ███████  ██   ██"""
 DEFAULTS = ASSETS / "winlix.toml"
 if not DEFAULTS.is_file():
     DEFAULTS = ASSETS.parent / "etc/winlix.toml"
@@ -85,6 +93,70 @@ def load_module(name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_image_profile(path, media):
+    if path is None:
+        return None
+    with Path(path).expanduser().open("rb") as stream:
+        data = stream.read(65537)
+    if len(data) > 65536:
+        raise WinlixError("O perfil da imagem excedeu 64 KiB.")
+    profile = json.loads(data)
+    if not isinstance(profile, dict) or profile.get("protocol") != IMAGE_PROTOCOL or profile.get("format") != media:
+        raise WinlixError(f"O perfil deve seguir {IMAGE_PROTOCOL} e declarar o formato {media}.")
+    name = profile.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise WinlixError("O perfil da imagem precisa de um nome.")
+    requirements = profile.get("requirements")
+    if not isinstance(requirements, dict) or requirements.get("architecture") != "x86_64":
+        raise WinlixError("O perfil deve declarar arquitetura x86_64.")
+    unknown = requirements.keys() - {*RESOURCES, "architecture", "usb_devices"}
+    if unknown:
+        raise WinlixError(f"Requisitos desconhecidos no perfil: {', '.join(sorted(unknown))}.")
+    for key in RESOURCES:
+        value = requirements.get(key)
+        if type(value) is not int or value < 1:
+            raise WinlixError(f"O perfil exige um inteiro positivo para {key}.")
+    devices = requirements.get("usb_devices", [])
+    if not isinstance(devices, list) or any(
+        not isinstance(device, str) or not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{4}", device)
+        for device in devices
+    ):
+        raise WinlixError("Os dispositivos USB do perfil devem usar o formato VID:PID.")
+    return {"protocol": IMAGE_PROTOCOL, "format": media, "name": name,
+            "requirements": {**{key: requirements[key] for key in RESOURCES},
+                             "architecture": "x86_64", "usb_devices": [d.lower() for d in devices]}}
+
+
+def saved_image_profile(folder):
+    path = folder / "image-profile.json"
+    return load_image_profile(path, "qcow2") if path.is_file() else None
+
+
+def apply_image_requirements(config, profile, explicit=()):
+    if profile is None:
+        return
+    minimum = profile["requirements"]
+    for key in RESOURCES:
+        if config[key] < minimum[key]:
+            if key in explicit:
+                raise WinlixError(f"{profile['name']} exige pelo menos {minimum[key]} para {key}.")
+            config[key] = minimum[key]
+    config["usb_devices"] = list(dict.fromkeys([
+        *(device.lower() for device in config["usb_devices"]), *minimum["usb_devices"],
+    ]))
+
+
+def store_image_profile(folder, profile):
+    path = folder / "image-profile.json"
+    if profile is None:
+        path.unlink(missing_ok=True)
+        return
+    with tempfile.TemporaryDirectory(dir=folder) as temporary:
+        pending = Path(temporary) / path.name
+        pending.write_text(json.dumps({**profile, "format": "qcow2"}, indent=2) + "\n")
+        pending.replace(path)
 
 
 def valid_name(value):
@@ -231,7 +303,12 @@ def stop_vm(name, force, timeout):
             return
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if qmp(name, "query-status") is None:
+            try:
+                status = qmp(name, "query-status")
+            except (ConnectionResetError, BrokenPipeError):
+                time.sleep(0.1)
+                continue
+            if status is None:
                 print(f"{name} desligada.")
                 return
             time.sleep(0.25)
@@ -258,7 +335,7 @@ def export_disk(name, output):
     print(destination)
 
 
-def import_disk(name, input_path):
+def import_disk(name, input_path, profile=None):
     source = Path(input_path).expanduser().resolve()
     if not source.is_file():
         raise WinlixError(f"Disco de origem não encontrado: {source}.")
@@ -267,12 +344,28 @@ def import_disk(name, input_path):
         disk = folder / "windows.qcow2"
         if disk.exists() or qmp(name, "query-status") is not None:
             raise WinlixError(f"{name} já tem uma VM. Escolha outro nome.")
+        require_disk_capacity(source, profile)
         folder.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=folder) as temporary:
             pending = Path(temporary) / "windows.qcow2"
             subprocess.run(["qemu-img", "convert", "-f", "qcow2", "-O", "qcow2",
                             str(source), str(pending)], check=True)
+            splash = source.with_name("boot.bmp")
+            staged_splash = pending.with_name("boot.bmp")
+            if profile and splash.is_file():
+                shutil.copyfile(splash, staged_splash)
             os.link(pending, disk)
+            installed_splash = False
+            try:
+                if staged_splash.exists():
+                    os.link(staged_splash, folder / "boot.bmp")
+                    installed_splash = True
+                store_image_profile(folder, profile)
+            except OSError:
+                if installed_splash:
+                    (folder / "boot.bmp").unlink()
+                disk.unlink()
+                raise
     print(f"Disco importado. Inicie com winlix start {name}.")
 
 
@@ -308,9 +401,20 @@ def remove_vm(selector, delete_volume):
         print(f"Volume mantido: {disk}")
 
 
-def resize_disk(disk, gib):
+def disk_size(disk):
     output = subprocess.check_output(["qemu-img", "info", "-f", "qcow2", "--output=json", str(disk)], text=True)
-    current = json.loads(output)["virtual-size"]
+    return json.loads(output)["virtual-size"]
+
+
+def require_disk_capacity(disk, profile):
+    if profile is not None:
+        minimum = profile["requirements"]["disk_gib"]
+        if disk_size(disk) < minimum * 1024**3:
+            raise WinlixError(f"O perfil {profile['name']} exige um disco de pelo menos {minimum} GiB.")
+
+
+def resize_disk(disk, gib):
+    current = disk_size(disk)
     requested = gib * 1024**3
     if requested < current:
         raise WinlixError("O tamanho pedido é menor que o disco existente. A redução foi recusada.")
@@ -369,7 +473,7 @@ def qemu_value(path):
     return str(path).replace(",", ",,")
 
 
-def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False):
+def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False, profile=None, explicit=()):
     folder = directory(name)
     disk = folder / "windows.qcow2"
     monitor = monitor_path(name)
@@ -382,6 +486,11 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False):
             raise WinlixError(f"Já existe um disco em {disk}. Use start ou outro nome de VM.")
         if iso is None and not disk.is_file():
             raise WinlixError(f"{name} ainda não tem disco. Use install ou import.")
+        if iso is None:
+            profile = saved_image_profile(folder)
+            apply_image_requirements(config, profile, explicit)
+            if not grow_disk:
+                require_disk_capacity(disk, profile)
         monitor.parent.mkdir(parents=True, exist_ok=True)
         monitor.unlink(missing_ok=True)
         kvm_available = os.access("/dev/kvm", os.R_OK | os.W_OK)
@@ -423,6 +532,8 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False):
             elif grow_disk:
                 resize_disk(disk, config["disk_gib"])
             try:
+                if iso is not None:
+                    store_image_profile(folder, profile)
                 with log.open("wb") as output:
                     process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=output,
                                                stderr=subprocess.STDOUT, start_new_session=True)
@@ -442,6 +553,7 @@ def launch(name, config, iso, manual=False, locale="en-US", grow_disk=False):
                     process.wait(timeout=5)
                 if iso is not None:
                     disk.unlink(missing_ok=True)
+                    (folder / "image-profile.json").unlink(missing_ok=True)
                 raise
 
 
@@ -456,14 +568,34 @@ def add_vm_options(parser):
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(prog="winlix", description="Gerencie VMs Windows do Winlix no Linux.")
+    parser = argparse.ArgumentParser(
+        prog="winlix",
+        usage="winlix [--vm NOME] COMANDO [OPÇÕES]",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=f"{BANNER}\n\nGerencie máquinas virtuais Windows no Linux com QEMU.",
+        epilog="""Comandos por tarefa
+  Preparar mídia e discos    iso, install, import, export
+  Operar máquinas            start, stop, list (ps), config, remove
+  Gerenciar apelidos         alias, unalias
+  Transferir arquivos        share, exchange
+  Atualizar o Winlix         update
+
+Exemplos
+  winlix iso search
+  winlix --vm bancada install --ram-mib 6144 --cpus 4
+  winlix start oficina --no-network
+  winlix remove bancada --keep-volume
+  winlix update --check
+
+Para ver as opções de um comando, use winlix COMANDO --help.""",
+    )
     version_file = ASSETS / "VERSION"
     if not version_file.is_file():
         version_file = ASSETS.parent / "VERSION"
     parser.add_argument("--version", action="version",
                         version=f"%(prog)s {version_file.read_text().strip()}")
     parser.add_argument("--vm", type=valid_name, help="nome ou apelido da VM (padrão: default)")
-    commands = parser.add_subparsers(dest="action", required=True)
+    commands = parser.add_subparsers(dest="action", required=True, title="Comandos", metavar="COMANDO")
     commands.add_parser("list", aliases=["ps"], help="listar VMs ativas, PIDs e apelidos")
     start = commands.add_parser("start", help="iniciar uma VM já instalada")
     start.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
@@ -479,6 +611,7 @@ def main():
     export.add_argument("output", help="arquivo .qcow2 de destino")
     importer = commands.add_parser("import", help="criar uma VM a partir de uma cópia de um disco QCOW2")
     importer.add_argument("input_path", help="arquivo .qcow2 de origem")
+    importer.add_argument("--image-profile", help="perfil JSON de requisitos da imagem")
     remove = commands.add_parser("remove", help="remover uma VM desligada")
     remove.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
     removal = remove.add_mutually_exclusive_group(required=True)
@@ -500,6 +633,7 @@ def main():
     install.add_argument("--iso", help="caminho da ISO oficial do Windows")
     install.add_argument("--locale", choices=("en-us", "pt-br"), help="idioma da mídia e da instalação")
     install.add_argument("--manual", action="store_true", help="usar o instalador interativo")
+    install.add_argument("--image-profile", help="perfil JSON de requisitos da imagem")
     add_vm_options(install)
     stop = commands.add_parser("stop", help="solicitar o desligamento via ACPI")
     stop.add_argument("target", nargs="?", type=valid_name, help="nome ou apelido")
@@ -537,7 +671,7 @@ def main():
     elif arguments.action == "export":
         export_disk(name, arguments.output)
     elif arguments.action == "import":
-        import_disk(name, arguments.input_path)
+        import_disk(name, arguments.input_path, load_image_profile(arguments.image_profile, "qcow2"))
     elif arguments.action == "exchange":
         if not 0 <= arguments.port <= 65535:
             parser.error("--port deve estar entre 0 e 65535.")
@@ -553,11 +687,13 @@ def main():
         }
         config = read_config(name, overrides)
         if arguments.action == "config":
+            profile = saved_image_profile(directory(name))
+            apply_image_requirements(config, profile)
             print(json.dumps({"vm": name, "sources": [str(path) for path in config_paths(name) if path.is_file()],
-                              "settings": config}, indent=2, ensure_ascii=False))
+                              "settings": config, "image_profile": profile}, indent=2, ensure_ascii=False))
             return
         if arguments.action == "start":
-            launch(name, config, None, grow_disk=arguments.disk_gib is not None)
+            launch(name, config, None, grow_disk=arguments.disk_gib is not None, explicit=overrides)
             return
         catalog = load_module("iso_catalog")
         locale = arguments.locale or config["iso_locale"]
@@ -568,6 +704,8 @@ def main():
             return
         if (directory(name) / "windows.qcow2").exists():
             raise WinlixError(f"{name} já tem um disco. Use start ou escolha outro nome de VM.")
+        profile = load_image_profile(arguments.image_profile, "iso")
+        apply_image_requirements(config, profile, overrides)
         if not arguments.manual and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,19}", config["windows_user"]):
             raise WinlixError("windows_user deve ter até 20 letras ASCII, números, hífen ou sublinhado.")
         iso = arguments.iso or config["iso"]
@@ -577,7 +715,8 @@ def main():
                 raise WinlixError("Informe uma ISO completa com install --iso /caminho/windows.iso.")
         else:
             image = catalog.download(DATA / "iso", locale)
-        launch(name, config, image, arguments.manual, catalog.EDITIONS[locale][2])
+        launch(name, config, image, arguments.manual, catalog.EDITIONS[locale][2],
+               profile=profile, explicit=overrides)
 
 
 if __name__ == "__main__":

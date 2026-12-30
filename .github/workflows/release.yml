@@ -1,29 +1,56 @@
-name: Pacotes Winlix
+name: Release Winlix
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths: [VERSION]
+    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: winlix-release
+  cancel-in-progress: false
+
 jobs:
   package:
     runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - name: Determinar versão
+        id: release
+        run: |
+          tag="v$(cat VERSION)"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            printf '%s\n' "A tag deve corresponder à versão registrada em VERSION." >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Instalar ferramentas de empacotamento
+        if: steps.release.outputs.publish == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y flatpak
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive -y flathub org.freedesktop.Platform//25.08
       - name: Gerar pacotes
+        if: steps.release.outputs.publish == 'true'
         run: |
           ./packaging/build-deb.sh
           ./packaging/build-flatpak.sh
           dpkg-deb --info dist/*.deb
       - name: Publicar release
+        if: steps.release.outputs.publish == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.deb dist/*.flatpak --verify-tag --generate-notes
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          gh release create "$RELEASE_TAG" dist/*.deb dist/*.flatpak \
+            --target "$GITHUB_SHA" --title "Winlix $RELEASE_TAG" --generate-notes
