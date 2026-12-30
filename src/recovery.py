@@ -205,7 +205,7 @@ def export_iso(name, output, folder, locked, qmp):
                 "  linux /vmlinuz console=ttyS0\n  initrd /initramfs.gz\n}\n"
             )
             compressed = stage / "windows.qcow2"
-            _run("qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", "-c", disk, compressed)
+            _run("qemu-img", "convert", "-p", "-f", "qcow2", "-O", "qcow2", "-c", disk, compressed)
             _run("qemu-img", "check", "-f", "qcow2", compressed)
             (payload / "disk.sha256").write_text(_sha256(compressed) + "\n")
             _run("split", "-b", "1900m", "-d", "-a", "3", compressed, payload / "disk.part-")
